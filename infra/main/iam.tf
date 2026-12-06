@@ -23,6 +23,7 @@ locals {
     "roles/firebasehosting.admin",
     "roles/firebaserules.admin",
     "roles/firebasestorage.viewer",
+    "roles/pubsub.editor", # functions deploy checks/creates the budget-alerts topic for budgetGuard
     "roles/run.admin",
     "roles/serviceusage.serviceUsageViewer",
   ]
