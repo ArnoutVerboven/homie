@@ -21,6 +21,15 @@ BUDGET_EUR="${BUDGET_EUR:-25}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SAVED="$HOME/.homie-project"
 
+# In Cloud Shell, always run the newest setup from main (typing git commands on a phone is no fun).
+if [ "${CLOUD_SHELL:-}" = "true" ] && [ -z "${HOMIE_UPDATED:-}" ] && git -C "$HERE" remote get-url origin >/dev/null 2>&1; then
+  if git -C "$HERE" fetch -q origin main && [ "$(git -C "$HERE" rev-parse HEAD)" != "$(git -C "$HERE" rev-parse origin/main)" ]; then
+    echo "Updating to the newest setup from GitHub…"
+    git -C "$HERE" reset -q --hard origin/main
+    HOMIE_UPDATED=1 exec bash "$HERE/setup.sh" "$@"
+  fi
+fi
+
 say() { printf '\n\033[1;33m▶ %s\033[0m\n' "$*"; }
 need() { command -v "$1" >/dev/null || { echo "Missing $1. Run this in Google Cloud Shell (shell.cloud.google.com)." >&2; exit 1; }; }
 need gcloud
@@ -78,9 +87,22 @@ if [ -z "$BILLING" ]; then
   BILLING="$(gcloud billing projects describe moes-gardens --format='value(billingAccountName)' 2>/dev/null | sed 's#billingAccounts/##' || true)"
   [ -n "$BILLING" ] || BILLING="$(gcloud billing accounts list --filter=open=true --format='value(name)' --limit=1 | sed 's#billingAccounts/##')"
   [ -n "$BILLING" ] || { echo "No open billing account found. Create one at console.cloud.google.com/billing, then run again." >&2; exit 1; }
-  gcloud billing projects link "$PROJECT" --billing-account="$BILLING" >/dev/null
+  if ! gcloud billing projects link "$PROJECT" --billing-account="$BILLING" >/dev/null; then
+    echo >&2
+    echo "Could not link billing. \"Cloud billing quota exceeded\" means the billing account already has" >&2
+    echo "its maximum number of projects. Free a slot: open" >&2
+    echo "  https://console.cloud.google.com/billing/$BILLING/manage" >&2
+    echo "and on a project you no longer use tap ⋮ → Disable billing. Then run this script again." >&2
+    exit 1
+  fi
 fi
 echo "Billing account $BILLING."
+
+# Terraform reads the project before it can enable anything, and with user_project_override
+# every call is billed to this project: these APIs must be on first.
+say "Enabling the APIs Terraform needs to start"
+gcloud services enable cloudresourcemanager.googleapis.com serviceusage.googleapis.com iam.googleapis.com \
+  cloudbilling.googleapis.com billingbudgets.googleapis.com storage.googleapis.com pubsub.googleapis.com
 
 # --- 2. Terraform -------------------------------------------------------------------------------
 say "Terraform: foundation (state bucket, GitHub login, budget alert)"

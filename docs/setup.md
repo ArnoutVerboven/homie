@@ -39,7 +39,7 @@ Easier on a big screen? On a laptop the same link works, or paste:
 
 Later runs (raise a budget, after an update): open the same link, then type the command. Running
 `infra/setup.sh` again is safe: it reuses the same project (saved in `~/.homie-project`).
-To get the newest code first: `git pull`.
+To get the newest code first: `git fetch origin main && git reset --hard origin/main`.
 Different billing account: `BILLING=XXXXXX-XXXXXX-XXXXXX infra/setup.sh`.
 Different AI budget: `AI_BUDGET_EUR=20 infra/setup.sh` (first run only; later, edit
 `aiConfig/global` in the console). Different hard cap: `BUDGET_EUR=50 infra/setup.sh`
@@ -82,6 +82,9 @@ Links (replace `<project>`): Firestore
 
 - **Script stops at "No open billing account"**: create or reopen one at
   <https://console.cloud.google.com/billing>, then run `infra/setup.sh` again.
+- **"Cloud billing quota exceeded"**: the billing account has its maximum number of projects.
+  Open <https://console.cloud.google.com/billing> → your account → **Account management**, and on
+  a project you no longer use tap ⋮ → **Disable billing**. Then run `infra/setup.sh` again.
 - **Terraform error about an API "not used before or disabled"**: wait a minute and run again
   (new projects take a moment).
 - **Deploy job fails at "Deploy"** on the very first run: re-run it (Actions → the run →
