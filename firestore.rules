@@ -4,6 +4,12 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
+    // Anyone with a Google account can sign in, but only allow-listed accounts may write: no
+    // stranger can grow the database or the bill (ADR-011).
+    function allowed() {
+      return signedIn() && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/allowlist/$(request.auth.token.email.lower()));
+    }
     function site(siteId) { return get(/databases/$(database)/documents/sites/$(siteId)).data; }
     function role(siteId) { return site(siteId).members.get(request.auth.uid, null); }
     function isMember(siteId) { return signedIn() && role(siteId) != null; }
@@ -12,15 +18,15 @@ service cloud.firestore {
     match /users/{uid} {
       allow read: if signedIn() && request.auth.uid == uid;
       // competenceVerified is set by an admin (after checking a BA4/BA5 certificate), never by the user.
-      allow create, update: if signedIn() && request.auth.uid == uid
+      allow create, update: if allowed() && request.auth.uid == uid
         && !request.resource.data.diff(resource == null ? {} : resource.data).affectedKeys().hasAny(['competenceVerified']);
     }
 
     match /sites/{siteId} {
       // `siteId == uid` lets the app check whether your own site exists yet (ADR-008).
       allow read: if signedIn() && (siteId == request.auth.uid || resource.data.members.get(request.auth.uid, null) != null);
-      allow create: if signedIn() && request.resource.data.members == { (request.auth.uid): 'owner' };
-      allow update: if signedIn() && (
+      allow create: if allowed() && request.resource.data.members == { (request.auth.uid): 'owner' };
+      allow update: if allowed() && (
         resource.data.members.get(request.auth.uid, null) == 'owner'
         || (resource.data.members.get(request.auth.uid, null) == 'editor'
             && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['members']))
@@ -29,13 +35,14 @@ service cloud.firestore {
 
       match /faults/{faultId} {
         allow read: if isMember(siteId);
-        allow create, update: if isMember(siteId) && request.resource.data.siteId == siteId;
+        allow create, update: if allowed() && isMember(siteId) && request.resource.data.siteId == siteId;
       }
       match /evidence/{evidenceId} {
         allow read: if isMember(siteId);
         // The client registers an upload; only the extraction function sets status/fragment.
-        allow create: if canEdit(siteId)
+        allow create: if allowed() && canEdit(siteId)
           && request.resource.data.status == 'uploaded'
+          && request.resource.data.uploadedBy == request.auth.uid
           && request.resource.data.storagePath.matches('sites/' + siteId + '/evidence/.*')
           && !request.resource.data.keys().hasAny(['fragment', 'model', 'usage']);
         allow delete: if canEdit(siteId);

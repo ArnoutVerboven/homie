@@ -5,6 +5,8 @@
  *                    system prompt, the twin and the tools; returns server-side safety verdicts;
  *                    records cost against the monthly budget; writes an audit record per step.
  * - extractEvidence  Firestore trigger: an uploaded document/photo → structured twin fragment.
+ * - budgetGuard      the hard cap (ADR-011): project budget alert → AI off at 90 %, billing
+ *                    unlinked at 100 %.
  *
  * Access is Moe's Garden's: `allowlist/{email}` (or `aiConfig/global.allAccounts`), the admin
  * switch `aiConfig/global.enabled` and a monthly budget `aiConfig/global.budgetEur`.
@@ -13,8 +15,10 @@
 import { initializeApp } from 'firebase-admin/app'
 import { FieldValue, getFirestore, Timestamp } from 'firebase-admin/firestore'
 import { getStorage } from 'firebase-admin/storage'
+import { getAuth } from 'firebase-admin/auth'
 import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/v2/https'
 import { onDocumentCreated } from 'firebase-functions/v2/firestore'
+import { onMessagePublished } from 'firebase-functions/v2/pubsub'
 import { setGlobalOptions } from 'firebase-functions/v2'
 import { defineBoolean, defineString } from 'firebase-functions/params'
 import { logger } from 'firebase-functions'
@@ -23,6 +27,7 @@ import { z } from 'zod'
 import { DIAGNOSIS_SYSTEM, EXTRACTION_SYSTEM, siteContext } from './prompt'
 import {
   LIMITS,
+  budgetAction,
   costEur,
   denyReason,
   effectiveCompetence,
@@ -31,6 +36,7 @@ import {
   pickModel,
   requestProblem,
   verdictsFor,
+  type BudgetAlert,
   type GlobalConfig,
 } from './policy'
 import { TOOL_DECLARATIONS } from '../../src/ai/tools'
@@ -46,7 +52,8 @@ const SERVICE_ACCOUNT = defineString('FUNCTIONS_SERVICE_ACCOUNT', { default: 'ho
 const VERTEX_LOCATION = defineString('VERTEX_LOCATION', { default: 'global' })
 const ENFORCE_APP_CHECK = defineBoolean('ENFORCE_APP_CHECK', { default: false })
 
-setGlobalOptions({ region: 'europe-west1', serviceAccount: SERVICE_ACCOUNT, maxInstances: 10 })
+// Few instances, few requests each: bounds how much can be in flight when a limit trips.
+setGlobalOptions({ region: 'europe-west1', serviceAccount: SERVICE_ACCOUNT, maxInstances: 2, concurrency: 10 })
 
 const project = () => process.env.GCLOUD_PROJECT ?? process.env.GOOGLE_CLOUD_PROJECT ?? ''
 let genai: GoogleGenAI | null = null
@@ -189,17 +196,20 @@ const MEDIA_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'applicati
 const EXTRACTION_SCHEMA = z.toJSONSchema(Extraction, { target: 'draft-2020-12' })
 
 export const extractEvidence = onDocumentCreated(
-  { document: 'sites/{siteId}/evidence/{evidenceId}', timeoutSeconds: 300, memory: '1GiB' },
+  { document: 'sites/{siteId}/evidence/{evidenceId}', timeoutSeconds: 300, memory: '1GiB', concurrency: 1 },
   async (event) => {
     const snap = event.data
     if (!snap) return
-    const { storagePath, contentType, kind } = snap.data() as { storagePath: string; contentType: string; kind: string }
+    const { storagePath, contentType, kind, uploadedBy } = snap.data() as { storagePath: string; contentType: string; kind: string; uploadedBy?: string }
     try {
+      // Only allow-listed accounts spend AI money, also through uploads.
+      const email = uploadedBy ? (await getAuth().getUser(uploadedBy)).email?.toLowerCase() : undefined
+      const allowListed = !!email && (await db.doc(`allowlist/${email}`).get()).exists
       if (!storagePath?.startsWith(`sites/${event.params.siteId}/evidence/`)) throw new Error('bad storage path')
       if (!MEDIA_TYPES.has(contentType)) throw new Error(`unsupported type ${contentType}`)
       const cfg = ((await db.doc('aiConfig/global').get()).data() ?? {}) as GlobalConfig
       const spentEur = Number((await db.doc(`aiSpend/${month()}`).get()).get('costEur') ?? 0)
-      const deny = denyReason(true, cfg, spentEur)
+      const deny = denyReason(allowListed, cfg, spentEur)
       if (deny) throw new Error(deny)
       await charge('extract', LIMITS.extractionsPerDay)
       const [bytes] = await getStorage().bucket().file(storagePath).download()
@@ -224,5 +234,37 @@ export const extractEvidence = onDocumentCreated(
       logger.error('extractEvidence failed', e)
       await snap.ref.update({ status: 'failed', error: e instanceof Error ? e.message : String(e) })
     }
+  },
+)
+
+const BUDGET_TOPIC = 'budget-alerts' // created and wired to the budget by infra/bootstrap
+
+/**
+ * The hard cap. Cloud Billing publishes the project's spend to BUDGET_TOPIC several times a
+ * day (it lags a few hours). At 90 % AI goes off; at 100 % this unlinks billing from the
+ * project, which stops every paid service (the app goes offline) until you raise the budget and
+ * link billing again (docs/setup.md, "The app is offline").
+ */
+export const budgetGuard = onMessagePublished(
+  { topic: BUDGET_TOPIC, serviceAccount: defineString('BUDGET_GUARD_SERVICE_ACCOUNT', { default: 'budget-guard@' }), maxInstances: 1, concurrency: 1 },
+  async (event) => {
+    const msg = event.data.message.json as BudgetAlert
+    const action = budgetAction(msg)
+    if (action === 'none') return
+    const reason = `Project spend ${msg.costAmount} ${msg.currencyCode ?? ''} of budget ${msg.budgetAmount}`
+    logger.warn(`budgetGuard: ${action}`, msg)
+    await db.doc('aiConfig/global').set({ enabled: false, disabledReason: reason }, { merge: true })
+    if (action !== 'billing_off') return
+    const tokenRes = await fetch('http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token', {
+      headers: { 'Metadata-Flavor': 'Google' },
+    })
+    const { access_token } = (await tokenRes.json()) as { access_token: string }
+    const res = await fetch(`https://cloudbilling.googleapis.com/v1/projects/${project()}/billingInfo`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${access_token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ billingAccountName: '' }),
+    })
+    if (!res.ok) throw new Error(`Unlinking billing failed: ${res.status} ${await res.text()}`) // the next alert (a few hours later) tries again
+    logger.error('budgetGuard: billing unlinked, every paid service is stopping', { reason })
   },
 )

@@ -22,7 +22,7 @@ variable "billing_account" {
 }
 
 variable "budget_amount" {
-  description = "Monthly budget; e-mails at 50 %, 90 % and 100 %."
+  description = "Monthly hard cap for the whole project: e-mails at 50/90 %, AI off at 90 %, billing unlinked at 100 % (ADR-011)."
   type        = number
   default     = 25
 }

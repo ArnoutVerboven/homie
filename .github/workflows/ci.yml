@@ -29,6 +29,12 @@ jobs:
       - run: npm ci --prefix functions
       - run: pnpm check
       - run: pnpm build
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Security rules (emulators)
+        run: pnpm test:rules
       - name: Functions typecheck and bundle
         run: npm run typecheck --prefix functions && npm run build --prefix functions
 

@@ -121,3 +121,25 @@ export function mergeParts(parts: Part[], incoming: Part[]): Part[] {
   }
   return out
 }
+
+/** A Cloud Billing budget notification (Pub/Sub message body). */
+export interface BudgetAlert {
+  costAmount?: number
+  budgetAmount?: number
+  currencyCode?: string
+}
+
+/**
+ * The hard cap (ADR-011). At 90 % of the project budget AI goes off; at 100 % billing is
+ * unlinked from the project, which stops every paid service. To come back, raise the budget
+ * first (infra/setup.sh with BUDGET_EUR=…), then link billing again: the next alert compares
+ * against the new amount.
+ */
+export function budgetAction(msg: BudgetAlert): 'none' | 'ai_off' | 'billing_off' {
+  const cost = Number(msg.costAmount)
+  const budget = Number(msg.budgetAmount)
+  if (!Number.isFinite(cost) || !Number.isFinite(budget) || budget <= 0) return 'none'
+  if (cost >= budget) return 'billing_off'
+  if (cost >= 0.9 * budget) return 'ai_off'
+  return 'none'
+}

@@ -4,8 +4,15 @@ You need: the GitHub app (or github.com) and a browser. Everything else runs in 
 Shell, a free terminal in the browser that is already logged in to your Google account.
 
 What gets created: a new Google Cloud project `homie-xxxx` on the billing account that pays for
-Moe's Garden, with Firebase (Hosting, Firestore, Storage, Functions), Gemini on Vertex AI, a
-budget alert at €25/month and an AI budget of €10/month. Cost at your own usage: a few euros a
+Moe's Garden, with Firebase (Hosting, Firestore, Storage, Functions) and Gemini on Vertex AI.
+
+**Spending is capped** (ADR-011):
+- **€25/month for the whole project, hard.** E-mails at 50 %; at 90 % AI switches off; at 100 %
+  billing is unlinked from the project and everything stops (the app goes offline) until you
+  act, see "The app is offline" below. Google reports spend a few hours late, so the real
+  stop can land a little above €25.
+- **€10/month for AI**, estimated from tokens; AI switches off when reached.
+- Only accounts on the allowlist can use AI, save data or upload files. Cost at your own usage: a few euros a
 month at most (mostly Gemini; Quick costs about €0.001–0.01 per diagnosis step).
 
 ## 1. Merge the pull request (1 min)
@@ -35,7 +42,8 @@ Running the same line again is safe: it updates the code and reuses the same pro
 `~/.homie-project`).
 Different billing account: `BILLING=XXXXXX-XXXXXX-XXXXXX homie/infra/setup.sh`.
 Different AI budget: `AI_BUDGET_EUR=20 homie/infra/setup.sh` (first run only; later, edit
-`aiConfig/global` in the console).
+`aiConfig/global` in the console). Different hard cap: `BUDGET_EUR=50 homie/infra/setup.sh`
+(any run).
 
 ## 3. Switch on Google sign-in (1 min)
 
@@ -64,6 +72,7 @@ Tip: in Safari/Chrome use **Share → Add to Home Screen** to get it as an app.
 | Let someone else use the AI | Firestore → `allowlist` → **Add document**, id = their e-mail (lower case), any field |
 | See what the AI told someone | Firestore → `diagnoses` → a document → `steps` |
 | Check costs | <https://console.cloud.google.com/billing> (budget e-mails at 50/90/100 %) |
+| Raise the €25 hard cap | Cloud Shell: `BUDGET_EUR=50 homie/infra/setup.sh` |
 
 Links (replace `<project>`): Firestore
 `https://console.firebase.google.com/project/<project>/firestore`, function logs
@@ -80,6 +89,16 @@ Links (replace `<project>`): Firestore
 - **App says "This account is not on the allowlist"**: the e-mail in `allowlist/` must match
   your Google account exactly, in lower case.
 - **"The monthly AI budget is used up"**: raise `budgetEur` and set `enabled` back to `true`.
+- **The app is offline / "billing disabled" errors**: the €25 hard cap was hit and billing was
+  unlinked. Your data is kept, but link billing again within a few weeks or Google may delete
+  resources. In this order:
+  1. Raise the cap, or the next alert cuts billing again: in Cloud Shell run
+     `BUDGET_EUR=50 homie/infra/setup.sh`. (Or wait for the next month; the cap resets.)
+  2. Link billing again: <https://console.cloud.google.com/billing/linkedaccount> → pick the
+     project → **Link a billing account**.
+  3. Firestore → `aiConfig/global` → `enabled` = `true`.
+- **Someone else gets "Missing or insufficient permissions" when saving**: add their e-mail
+  to `allowlist` (see "Day to day").
 
 You can also give me (Claude) access instead: tell me in a session, and I will say exactly which
 permission to grant and where. Never paste keys or passwords in the chat.

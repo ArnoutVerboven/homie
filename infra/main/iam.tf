@@ -87,3 +87,30 @@ resource "google_project_iam_member" "pubsub_tokens" {
   role    = "roles/iam.serviceAccountTokenCreator"
   member  = google_project_service_identity.pubsub.member
 }
+
+# --- Hard cap (ADR-011): budget-guard may unlink billing from this project, nothing else -------
+
+resource "google_service_account" "budget_guard" {
+  account_id   = "budget-guard"
+  display_name = "Budget guard"
+  description  = "Runtime of the budgetGuard function: switches AI off and unlinks billing when the project budget is reached."
+}
+
+resource "google_project_iam_member" "budget_guard" {
+  for_each = toset([
+    "roles/billing.projectManager", # unlink billing (resourcemanager.projects.deleteBillingAssignment)
+    "roles/datastore.user",         # aiConfig/global.enabled = false
+    "roles/logging.logWriter",
+    "roles/run.invoker", # Eventarc delivers the Pub/Sub message as this account
+    "roles/eventarc.eventReceiver",
+  ])
+  project = var.project_id
+  role    = each.value
+  member  = google_service_account.budget_guard.member
+}
+
+resource "google_service_account_iam_member" "deploy_acts_as_budget_guard" {
+  service_account_id = google_service_account.budget_guard.name
+  role               = "roles/iam.serviceAccountUser"
+  member             = google_service_account.deploy.member
+}

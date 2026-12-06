@@ -15,6 +15,8 @@ docs/safety.md, docs/editing.md, DECISIONS.md. Setup: docs/setup.md + infra/setu
 - AI is Gemini via `src/ai/models.ts` (Quick/Thorough); access, budget and prices follow
   `aiConfig/global` (docs/ai.md). Keep thought signatures on the parts they arrived on.
 - Do not mention model identifiers in user-facing copy.
+- Spending: keep the hard cap (ADR-011) and the allowlist gate on writes; rule changes need
+  `pnpm test:rules` (emulators, needs Java).
 - Before pushing: `pnpm check && pnpm build`, `npm run typecheck --prefix functions`,
   `terraform fmt -recursive infra`. For UI changes, look at Playwright screenshots (1440×900 and a phone).
 

@@ -8,7 +8,10 @@ service firebase.storage {
     }
     match /sites/{siteId}/evidence/{file} {
       allow read: if request.auth != null && role(siteId) != null;
-      allow create: if request.auth != null && role(siteId) in ['owner', 'editor']
+      // Allow-listed accounts only (ADR-011), so strangers cannot fill the bucket.
+      allow create: if request.auth != null && request.auth.token.email_verified == true
+        && firestore.exists(/databases/(default)/documents/allowlist/$(request.auth.token.email.lower()))
+        && role(siteId) in ['owner', 'editor']
         && request.resource.size < 25 * 1024 * 1024
         && (request.resource.contentType.matches('image/.*')
             || request.resource.contentType == 'application/pdf'

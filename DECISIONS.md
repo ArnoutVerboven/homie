@@ -50,3 +50,14 @@ werf's rules, smaller: pick an item, tap where it goes, no dialogs, snap to wall
 one undo step per edit. Edits are pure `Site → Site` functions (`src/domain/edit.ts`, tested);
 the store keeps up to 50 snapshots. A guessed circuit is marked as a guess (confidence < 1) until
 the user picks one.
+
+## ADR-011 Hard spending cap (2026-12)
+Google Cloud has no built-in spending cap, and budgets only alert. The project budget (€25 by
+default, `BUDGET_EUR`) publishes its spend to the `budget-alerts` topic; `budgetGuard` switches AI
+off at 90 % and unlinks billing from the project at 100 %, which stops every paid service. Its
+own service account can do nothing else. Spend data lags a few hours, so the stop is late, not
+exact; the in-flight exposure in that window is bounded by: AI only for allow-listed accounts
+(diagnosis and uploads), the €10 AI budget, 400 steps per user and 80 extractions per day,
+functions at most 2 instances × 10 requests, and writes/uploads only for allow-listed accounts
+(`tests/rules.test.mjs`). To recover: raise the budget first, then relink billing. Not done
+yet: Vertex AI per-minute quota caps (the exact quota names need checking in a real project).

@@ -32,6 +32,9 @@ Access and cost (`aiConfig/global`, edit it in the Firestore console):
 | `allAccounts` | false | AI for every signed-in account instead of only `allowlist/{email}` |
 | `models`, `prices` | `MODELS`, `DEFAULT_PRICES` | Override the model list or EUR per million tokens |
 
+Above this sits the project-wide hard cap (ADR-011, `budgetGuard`): AI off at 90 % of the
+project budget, billing unlinked at 100 %.
+
 Why Vertex AI: same GCP bill and budget alerts, auth by the function's service account (no key
 to store or rotate), Google's DPA.
 

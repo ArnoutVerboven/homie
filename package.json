@@ -14,7 +14,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "check": "pnpm typecheck && pnpm test",
-    "emulators": "firebase emulators:start --only auth,firestore,storage,functions --project demo-homie"
+    "emulators": "firebase emulators:start --only auth,firestore,storage,functions --project demo-homie",
+    "test:rules": "npx --yes firebase-tools@14.27.0 emulators:exec --only firestore,storage --project demo-homie \"node tests/rules.test.mjs\""
   },
   "dependencies": {
     "@react-three/drei": "^10.7.0",
@@ -27,6 +28,7 @@
     "zustand": "^5.0.8"
   },
   "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
     "@types/node": "^22.19.0",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",

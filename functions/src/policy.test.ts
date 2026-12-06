@@ -1,4 +1,4 @@
-import { costEur, denyReason, effectiveCompetence, mergeParts, pickModel, requestProblem, verdictsFor } from './policy'
+import { budgetAction, costEur, denyReason, effectiveCompetence, mergeParts, pickModel, requestProblem, verdictsFor } from './policy'
 import { TOOL_DECLARATIONS, ToolInputs } from '../../src/ai/tools'
 import { SAMPLE_SITE } from '../../src/domain/sampleSite'
 
@@ -56,5 +56,15 @@ describe('mergeParts', () => {
 describe('tool declarations', () => {
   it('declares exactly the tools the browser can run', () => {
     expect(TOOL_DECLARATIONS.map((t) => t.name).sort()).toEqual(Object.keys(ToolInputs).sort())
+  })
+})
+
+describe('budgetAction (hard cap)', () => {
+  it('does nothing below 90 %', () => expect(budgetAction({ costAmount: 10, budgetAmount: 25 })).toBe('none'))
+  it('switches AI off from 90 %', () => expect(budgetAction({ costAmount: 22.5, budgetAmount: 25 })).toBe('ai_off'))
+  it('cuts billing at 100 %', () => expect(budgetAction({ costAmount: 25.01, budgetAmount: 25 })).toBe('billing_off'))
+  it('ignores malformed messages', () => {
+    expect(budgetAction({})).toBe('none')
+    expect(budgetAction({ costAmount: 5, budgetAmount: 0 })).toBe('none')
   })
 })

@@ -160,7 +160,14 @@ resource "google_service_account_iam_member" "github_plans_terraform" {
   member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository/${var.github_repo}"
 }
 
-# Blaze has no spending cap; this e-mails the billing admins well before anything adds up.
+# Blaze has no spending cap of its own. This budget e-mails the billing admins at 50/90/100 % and
+# publishes the spend to the budget-alerts topic, where the budgetGuard function enforces the
+# hard cap: AI off at 90 %, billing unlinked from the project at 100 % (ADR-011).
+resource "google_pubsub_topic" "budget_alerts" {
+  name       = "budget-alerts"
+  depends_on = [google_project_service.bootstrap]
+}
+
 resource "google_billing_budget" "monthly" {
   count           = var.billing_account == "" ? 0 : 1
   billing_account = var.billing_account
@@ -185,6 +192,10 @@ resource "google_billing_budget" "monthly" {
   }
   threshold_rules {
     threshold_percent = 1.0
+  }
+
+  all_updates_rule {
+    pubsub_topic = google_pubsub_topic.budget_alerts.id
   }
 
   depends_on = [google_project_service.bootstrap]

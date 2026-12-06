@@ -6,7 +6,7 @@
 # What it does, each step safe to run again:
 #   1. creates a new project homie-xxxx (or uses PROJECT=...), links the billing account that
 #      pays for moes-gardens (or BILLING=...);
-#   2. Terraform: state bucket, keyless GitHub login, budget alert (infra/bootstrap), then
+#   2. Terraform: state bucket, keyless GitHub login, the €25 hard cap (infra/bootstrap), then
 #      Firebase, Firestore, Storage, Hosting, App Check, service accounts (infra/main);
 #   3. puts you on the AI allowlist and sets the AI budget (aiConfig/global);
 #   4. sets the GitHub repository variables and starts the first deploy.
@@ -16,6 +16,8 @@ set -euo pipefail
 REPO="${REPO:-ArnoutVerboven/homie}"
 REGION="europe-west1"
 AI_BUDGET_EUR="${AI_BUDGET_EUR:-10}"
+# Hard cap for the whole project (ADR-011): AI off at 90 %, billing unlinked at 100 %.
+BUDGET_EUR="${BUDGET_EUR:-25}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SAVED="$HOME/.homie-project"
 
@@ -84,7 +86,7 @@ echo "Billing account $BILLING."
 say "Terraform: foundation (state bucket, GitHub login, budget alert)"
 BUCKET="${PROJECT}-tfstate"
 cd "$HERE/bootstrap"
-VARS=(-var "project_id=$PROJECT" -var "billing_account=$BILLING" -var "github_repo=$REPO")
+VARS=(-var "project_id=$PROJECT" -var "billing_account=$BILLING" -var "github_repo=$REPO" -var "budget_amount=$BUDGET_EUR")
 if gcloud storage buckets describe "gs://$BUCKET" >/dev/null 2>&1; then
   tf init -input=false -reconfigure -backend-config="bucket=$BUCKET" >/dev/null
   tf apply -input=false -auto-approve "${VARS[@]}"
@@ -141,7 +143,9 @@ fi
 
 cat <<EOF
 
-✅ Done. Two taps left:
+✅ Done. Hard cap: €$BUDGET_EUR/month for the whole project (AI off at 90 %, billing cut at 100 %),
+   and €$AI_BUDGET_EUR/month for AI.
+   Two taps left:
    1. Switch on Google sign-in (Get started → Google → Enable → Save):
       https://console.firebase.google.com/project/$PROJECT/authentication/providers
    2. When the deploy is green (~5 min), open the app:
