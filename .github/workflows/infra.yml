@@ -1,0 +1,79 @@
+name: Infra
+
+# Terraform for the one project (ADR-008). infra/setup.sh does the first apply from Cloud Shell;
+# afterwards changes go through here.
+# - Pull requests touching infra/: fmt + validate + plan (read-only account).
+# - Push to main touching infra/: apply.
+# Repository variables are set by infra/setup.sh; without them only fmt/validate run.
+
+on:
+  pull_request:
+    paths: ['infra/**', '.github/workflows/infra.yml']
+  push:
+    branches: [main]
+    paths: ['infra/**', '.github/workflows/infra.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  TF_VERSION: 1.17.1
+  TF_IN_AUTOMATION: 'true'
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - run: terraform fmt -check -recursive infra
+      - run: |
+          for dir in infra/bootstrap infra/main; do
+            terraform -chdir="$dir" init -backend=false -input=false
+            terraform -chdir="$dir" validate
+          done
+
+  terraform:
+    needs: check
+    runs-on: ubuntu-latest
+    concurrency:
+      group: infra
+      cancel-in-progress: false
+    env:
+      ON_MAIN: ${{ github.ref == 'refs/heads/main' }}
+      TF_VAR_project_id: ${{ vars.FIREBASE_PROJECT_ID }}
+      TF_VAR_alert_email: ${{ vars.ALERT_EMAIL }}
+      ACCOUNT: ${{ github.ref == 'refs/heads/main' && vars.GCP_TERRAFORM_SERVICE_ACCOUNT || vars.GCP_TERRAFORM_PLAN_SERVICE_ACCOUNT }}
+    steps:
+      - id: cfg
+        env:
+          WIF: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          BUCKET: ${{ vars.GCP_TFSTATE_BUCKET }}
+        run: |
+          if [ -n "$WIF" ] && [ -n "$ACCOUNT" ] && [ -n "$BUCKET" ] && [ -n "$TF_VAR_project_id" ]; then echo "on=true" >> "$GITHUB_OUTPUT"
+          else echo "on=false" >> "$GITHUB_OUTPUT"; echo "::notice::Not set up yet (docs/setup.md). Skipping."; fi
+      - if: steps.cfg.outputs.on == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - if: steps.cfg.outputs.on == 'true'
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - if: steps.cfg.outputs.on == 'true'
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ env.ACCOUNT }}
+      - if: steps.cfg.outputs.on == 'true'
+        working-directory: infra/main
+        run: |
+          terraform init -input=false -backend-config="bucket=${{ vars.GCP_TFSTATE_BUCKET }}"
+          LOCK=$([ "$ON_MAIN" = true ] && echo "" || echo "-lock=false")
+          terraform plan -input=false $LOCK -out=tfplan -no-color | tee plan.txt
+          { echo '### Plan'; echo '```'; tail -c 60000 plan.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$ON_MAIN" = true ]; then terraform apply -input=false tfplan; fi

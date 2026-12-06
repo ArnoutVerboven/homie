@@ -1,0 +1,22 @@
+rules_version = '2';
+// Evidence uploads (panel photos, diagrams, inspection reports, room scans): members only,
+// images/PDF/USDZ, 25 MB max.
+service firebase.storage {
+  match /b/{bucket}/o {
+    function role(siteId) {
+      return firestore.get(/databases/(default)/documents/sites/$(siteId)).data.members.get(request.auth.uid, null);
+    }
+    match /sites/{siteId}/evidence/{file} {
+      allow read: if request.auth != null && role(siteId) != null;
+      // Allow-listed accounts only (ADR-011), so strangers cannot fill the bucket.
+      allow create: if request.auth != null && request.auth.token.email_verified == true
+        && firestore.exists(/databases/(default)/documents/allowlist/$(request.auth.token.email.lower()))
+        && role(siteId) in ['owner', 'editor']
+        && request.resource.size < 25 * 1024 * 1024
+        && (request.resource.contentType.matches('image/.*')
+            || request.resource.contentType == 'application/pdf'
+            || request.resource.contentType == 'model/vnd.usdz+zip');
+      allow delete: if request.auth != null && role(siteId) in ['owner', 'editor'];
+    }
+  }
+}
