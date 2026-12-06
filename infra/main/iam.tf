@@ -126,3 +126,11 @@ resource "google_service_account_iam_member" "deploy_acts_as_appspot" {
   role               = "roles/iam.serviceAccountUser"
   member             = google_service_account.deploy.member
 }
+
+# Pull request plans send their API calls billed to this project (user_project_override), which
+# needs serviceusage.services.use. The account itself comes from infra/bootstrap; read-only otherwise.
+resource "google_project_iam_member" "plan_uses_services" {
+  project = var.project_id
+  role    = "roles/serviceusage.serviceUsageConsumer"
+  member  = "serviceAccount:terraform-plan@${var.project_id}.iam.gserviceaccount.com"
+}
