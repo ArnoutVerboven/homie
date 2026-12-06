@@ -57,7 +57,14 @@ jobs:
       - if: steps.cfg.outputs.on == 'true'
         name: Deploy
         run: |
-          printf 'FUNCTIONS_SERVICE_ACCOUNT=homie-functions@%s.iam.gserviceaccount.com\n' "$PROJECT_ID" > "functions/.env.$PROJECT_ID"
+          # Function params (functions/src/index.ts): non-interactive deploys need every value.
+          cat > "functions/.env.$PROJECT_ID" <<EOF
+          FUNCTIONS_SERVICE_ACCOUNT=homie-functions@$PROJECT_ID.iam.gserviceaccount.com
+          BUDGET_GUARD_SERVICE_ACCOUNT=budget-guard@$PROJECT_ID.iam.gserviceaccount.com
+          VERTEX_LOCATION=global
+          ENFORCE_APP_CHECK=false
+          EOF
+          sed -i 's/^ *//' "functions/.env.$PROJECT_ID"
           # Storage rules go to the evidence bucket from infra/main, not a default bucket.
           npx --yes firebase-tools@14.27.0 target:apply storage evidence "$PROJECT_ID-evidence" --project "$PROJECT_ID"
           npx --yes firebase-tools@14.27.0 deploy \
