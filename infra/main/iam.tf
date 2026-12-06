@@ -114,3 +114,15 @@ resource "google_service_account_iam_member" "deploy_acts_as_budget_guard" {
   role               = "roles/iam.serviceAccountUser"
   member             = google_service_account.deploy.member
 }
+
+# firebase-tools also checks actAs on the App Engine default account before any functions
+# deploy, even when the functions run as their own account (as in Moe's Garden).
+data "google_app_engine_default_service_account" "default" {
+  depends_on = [google_firebase_project.this]
+}
+
+resource "google_service_account_iam_member" "deploy_acts_as_appspot" {
+  service_account_id = data.google_app_engine_default_service_account.default.name
+  role               = "roles/iam.serviceAccountUser"
+  member             = google_service_account.deploy.member
+}
