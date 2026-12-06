@@ -1,0 +1,7 @@
+{
+  "projects": {
+    "default": "homie-staging",
+    "staging": "homie-staging",
+    "prod": "homie-prod"
+  }
+}

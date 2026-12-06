@@ -1,0 +1,47 @@
+rules_version = '2';
+// DATA_MODEL.md. Sites are shared through `members` (uid → role). The functions write with the
+// Admin SDK and bypass these rules: diagnoses, usage, extraction results.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function site(siteId) { return get(/databases/$(database)/documents/sites/$(siteId)).data; }
+    function role(siteId) { return site(siteId).members.get(request.auth.uid, null); }
+    function isMember(siteId) { return signedIn() && role(siteId) != null; }
+    function canEdit(siteId) { return signedIn() && role(siteId) in ['owner', 'editor']; }
+
+    match /users/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      // competenceVerified is set by an admin (after checking a BA4/BA5 certificate), never by the user.
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && !request.resource.data.diff(resource == null ? {} : resource.data).affectedKeys().hasAny(['competenceVerified']);
+    }
+
+    match /sites/{siteId} {
+      allow read: if signedIn() && resource.data.members.get(request.auth.uid, null) != null;
+      allow create: if signedIn() && request.resource.data.members == { (request.auth.uid): 'owner' };
+      allow update: if signedIn() && (
+        resource.data.members.get(request.auth.uid, null) == 'owner'
+        || (resource.data.members.get(request.auth.uid, null) == 'editor'
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['members']))
+      );
+      allow delete: if signedIn() && resource.data.members.get(request.auth.uid, null) == 'owner';
+
+      match /faults/{faultId} {
+        allow read: if isMember(siteId);
+        allow create, update: if isMember(siteId) && request.resource.data.siteId == siteId;
+      }
+      match /evidence/{evidenceId} {
+        allow read: if isMember(siteId);
+        // The client registers an upload; only the extraction function sets status/fragment.
+        allow create: if canEdit(siteId)
+          && request.resource.data.status == 'uploaded'
+          && request.resource.data.storagePath.matches('sites/' + siteId + '/evidence/.*')
+          && !request.resource.data.keys().hasAny(['fragment', 'model', 'usage']);
+        allow delete: if canEdit(siteId);
+      }
+      match /diagnoses/{diagnosisId}/{document=**} {
+        allow read: if isMember(siteId);
+      }
+    }
+  }
+}

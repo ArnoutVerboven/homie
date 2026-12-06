@@ -1,0 +1,72 @@
+name: Deploy
+
+# Hosting, Firestore/Storage rules and indexes, Cloud Functions to one environment.
+# - staging: called by ci.yml after a green run on main.
+# - production: Actions → Deploy → Run workflow (environment "production" has required reviewers),
+#   or publishing a GitHub release.
+# Keyless: GitHub OIDC → Workload Identity Federation → firebase-deploy (infra/main/iam.tf). The
+# variables below are GitHub *environment* variables, one set per environment (docs/setup.md §4).
+# Actions are pinned to commit SHAs and firebase-tools to an exact version: bump on purpose.
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      environment:
+        type: choice
+        options: [staging, production]
+        default: production
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: ${{ inputs.environment || 'production' }}
+    concurrency:
+      group: deploy-${{ inputs.environment || 'production' }}
+      cancel-in-progress: false
+    env:
+      PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+      MODE: ${{ (inputs.environment || 'production') == 'production' && 'production' || 'staging' }}
+    steps:
+      - id: cfg
+        name: Check configuration
+        env:
+          WIF: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          SA: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+        run: |
+          if [ -n "$PROJECT_ID" ] && [ -n "$WIF" ] && [ -n "$SA" ]; then echo "on=true" >> "$GITHUB_OUTPUT"
+          else echo "on=false" >> "$GITHUB_OUTPUT"; echo "::notice::Environment not configured (docs/setup.md §4). Skipping deploy."; fi
+      - if: steps.cfg.outputs.on == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - if: steps.cfg.outputs.on == 'true'
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - if: steps.cfg.outputs.on == 'true'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - if: steps.cfg.outputs.on == 'true'
+        run: pnpm install --frozen-lockfile && pnpm build --mode "$MODE"
+      - if: steps.cfg.outputs.on == 'true'
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+      - if: steps.cfg.outputs.on == 'true'
+        name: Deploy
+        run: |
+          printf 'FUNCTIONS_SERVICE_ACCOUNT=homie-functions@%s.iam.gserviceaccount.com\n' "$PROJECT_ID" > "functions/.env.$PROJECT_ID"
+          npx --yes firebase-tools@14.27.0 deploy \
+            --only hosting,firestore,storage,functions \
+            --project "$PROJECT_ID" --non-interactive --force

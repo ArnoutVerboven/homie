@@ -1,0 +1,14 @@
+node_modules
+dist
+functions/lib
+functions/node_modules
+.env
+.env.local
+*.log
+.firebase
+infra/**/.terraform
+infra/**/*.tfstate*
+infra/**/backend_override.tf
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
