@@ -78,9 +78,22 @@ if [ -z "$BILLING" ]; then
   BILLING="$(gcloud billing projects describe moes-gardens --format='value(billingAccountName)' 2>/dev/null | sed 's#billingAccounts/##' || true)"
   [ -n "$BILLING" ] || BILLING="$(gcloud billing accounts list --filter=open=true --format='value(name)' --limit=1 | sed 's#billingAccounts/##')"
   [ -n "$BILLING" ] || { echo "No open billing account found. Create one at console.cloud.google.com/billing, then run again." >&2; exit 1; }
-  gcloud billing projects link "$PROJECT" --billing-account="$BILLING" >/dev/null
+  if ! gcloud billing projects link "$PROJECT" --billing-account="$BILLING" >/dev/null; then
+    echo >&2
+    echo "Could not link billing. \"Cloud billing quota exceeded\" means the billing account already has" >&2
+    echo "its maximum number of projects. Free a slot: open" >&2
+    echo "  https://console.cloud.google.com/billing/$BILLING/manage" >&2
+    echo "and on a project you no longer use tap ⋮ → Disable billing. Then run this script again." >&2
+    exit 1
+  fi
 fi
 echo "Billing account $BILLING."
+
+# Terraform reads the project before it can enable anything, and with user_project_override
+# every call is billed to this project: these APIs must be on first.
+say "Enabling the APIs Terraform needs to start"
+gcloud services enable cloudresourcemanager.googleapis.com serviceusage.googleapis.com iam.googleapis.com \
+  cloudbilling.googleapis.com billingbudgets.googleapis.com storage.googleapis.com pubsub.googleapis.com
 
 # --- 2. Terraform -------------------------------------------------------------------------------
 say "Terraform: foundation (state bucket, GitHub login, budget alert)"
