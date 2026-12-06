@@ -58,6 +58,8 @@ jobs:
         name: Deploy
         run: |
           printf 'FUNCTIONS_SERVICE_ACCOUNT=homie-functions@%s.iam.gserviceaccount.com\n' "$PROJECT_ID" > "functions/.env.$PROJECT_ID"
+          # Storage rules go to the evidence bucket from infra/main, not a default bucket.
+          npx --yes firebase-tools@14.27.0 target:apply storage evidence "$PROJECT_ID-evidence" --project "$PROJECT_ID"
           npx --yes firebase-tools@14.27.0 deploy \
             --only hosting,firestore,storage,functions \
             --project "$PROJECT_ID" --non-interactive --force

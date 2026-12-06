@@ -1,0 +1,12 @@
+{
+  "projects": {},
+  "targets": {
+    "demo-homie": {
+      "storage": {
+        "evidence": [
+          "demo-homie.appspot.com"
+        ]
+      }
+    }
+  }
+}
