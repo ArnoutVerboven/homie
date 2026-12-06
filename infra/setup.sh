@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Homie, everything in one go (docs/setup.md). Run in Google Cloud Shell:
 #
-#   gh repo clone ArnoutVerboven/homie && homie/infra/setup.sh
+#   the "Open in Cloud Shell" link in docs/setup.md, then: infra/setup.sh
 #
 # What it does, each step safe to run again:
 #   1. creates a new project homie-xxxx (or uses PROJECT=...), links the billing account that
@@ -37,7 +37,7 @@ if ! command -v gh >/dev/null; then
   export PATH="$GH_DIR/gh_${GH_V}_linux_amd64/bin:$PATH"
 fi
 if ! gh auth status -h github.com >/dev/null 2>&1; then
-  say "Log in to GitHub (opens a code you paste at github.com/login/device)"
+  say "Log in to GitHub (type the code it shows at github.com/login/device)"
   gh auth login -h github.com -p https -w
 fi
 

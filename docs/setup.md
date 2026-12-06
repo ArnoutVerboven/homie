@@ -15,34 +15,34 @@ Moe's Garden, with Firebase (Hosting, Firestore, Storage, Functions) and Gemini 
 - Only accounts on the allowlist can use AI, save data or upload files. Cost at your own usage: a few euros a
 month at most (mostly Gemini; Quick costs about €0.001–0.01 per diagnosis step).
 
-## 1. Merge the pull request (1 min)
+## 1. The code is on `main`
 
-Open the pull request in the GitHub app → **Merge pull request** → **Confirm**.
-<https://github.com/ArnoutVerboven/homie/pulls>
-
-CI on `main` runs, and skips the deploy because nothing is set up yet. That is expected.
+Claude merges the pull requests; check <https://github.com/ArnoutVerboven/homie> shows a green
+tick. CI on `main` skips the deploy until step 2 is done. That is expected.
 
 ## 2. Run the setup script in Cloud Shell (10 min, mostly waiting)
 
-1. Open <https://shell.cloud.google.com/?show=terminal> and log in with the Google account that
-   owns Moe's Garden. Tap **Authorize** if it asks.
-2. Paste this line and press Enter:
+No pasting needed.
 
-   ```
-   gh auth status || gh auth login -h github.com -p https -w; [ -d homie ] && git -C homie pull || gh repo clone ArnoutVerboven/homie; homie/infra/setup.sh
-   ```
+1. Tap this link (log in with the Google account that owns Moe's Garden):
+   <https://shell.cloud.google.com/cloudshell/editor?cloudshell_git_repo=https://github.com/ArnoutVerboven/homie&cloudshell_git_branch=main&cloudshell_tutorial=docs/cloudshell-tutorial.md&show=terminal>
+2. If it asks whether you trust the repo: **Trust** (it is yours). Tap **Authorize** if asked.
+   Cloud Shell downloads Homie and opens a terminal inside it.
+3. Type `infra/setup.sh` and press Enter. (Or, if a tutorial panel opened, tap the terminal icon
+   on its code block.)
+4. It shows a code like `ABCD-1234` for GitHub: open <https://github.com/login/device> in a new
+   tab, type the code, **Authorize**, come back. Press Enter for any other question.
+5. Wait. Terraform prints a lot; it ends with **✅ Done** and two links.
 
-   `gh` asks you to log in the first time: press Enter for each default. It shows a code like
-   `ABCD-1234`; open <https://github.com/login/device> in another tab, paste the code,
-   **Authorize**, and come back.
-   (`gh: command not found`? Run `sudo apt-get install -y gh` and paste the line again.)
-3. Wait. Terraform prints a lot; it ends with **✅ Done** and two links.
+Easier on a big screen? On a laptop the same link works, or paste:
+`git clone https://github.com/ArnoutVerboven/homie && homie/infra/setup.sh`
 
-Running the same line again is safe: it updates the code and reuses the same project (saved in
-`~/.homie-project`).
-Different billing account: `BILLING=XXXXXX-XXXXXX-XXXXXX homie/infra/setup.sh`.
-Different AI budget: `AI_BUDGET_EUR=20 homie/infra/setup.sh` (first run only; later, edit
-`aiConfig/global` in the console). Different hard cap: `BUDGET_EUR=50 homie/infra/setup.sh`
+Later runs (raise a budget, after an update): open the same link, then type the command. Running
+`infra/setup.sh` again is safe: it reuses the same project (saved in `~/.homie-project`).
+To get the newest code first: `git pull`.
+Different billing account: `BILLING=XXXXXX-XXXXXX-XXXXXX infra/setup.sh`.
+Different AI budget: `AI_BUDGET_EUR=20 infra/setup.sh` (first run only; later, edit
+`aiConfig/global` in the console). Different hard cap: `BUDGET_EUR=50 infra/setup.sh`
 (any run).
 
 ## 3. Switch on Google sign-in (1 min)
@@ -72,7 +72,7 @@ Tip: in Safari/Chrome use **Share → Add to Home Screen** to get it as an app.
 | Let someone else use the AI | Firestore → `allowlist` → **Add document**, id = their e-mail (lower case), any field |
 | See what the AI told someone | Firestore → `diagnoses` → a document → `steps` |
 | Check costs | <https://console.cloud.google.com/billing> (budget e-mails at 50/90/100 %) |
-| Raise the €25 hard cap | Cloud Shell: `BUDGET_EUR=50 homie/infra/setup.sh` |
+| Raise the €25 hard cap | Cloud Shell: `BUDGET_EUR=50 infra/setup.sh` |
 
 Links (replace `<project>`): Firestore
 `https://console.firebase.google.com/project/<project>/firestore`, function logs
@@ -81,7 +81,7 @@ Links (replace `<project>`): Firestore
 ## If something goes wrong
 
 - **Script stops at "No open billing account"**: create or reopen one at
-  <https://console.cloud.google.com/billing>, then run the line from step 2 again.
+  <https://console.cloud.google.com/billing>, then run `infra/setup.sh` again.
 - **Terraform error about an API "not used before or disabled"**: wait a minute and run again
   (new projects take a moment).
 - **Deploy job fails at "Deploy"** on the very first run: re-run it (Actions → the run →
@@ -93,7 +93,7 @@ Links (replace `<project>`): Firestore
   unlinked. Your data is kept, but link billing again within a few weeks or Google may delete
   resources. In this order:
   1. Raise the cap, or the next alert cuts billing again: in Cloud Shell run
-     `BUDGET_EUR=50 homie/infra/setup.sh`. (Or wait for the next month; the cap resets.)
+     `BUDGET_EUR=50 infra/setup.sh`. (Or wait for the next month; the cap resets.)
   2. Link billing again: <https://console.cloud.google.com/billing/linkedaccount> → pick the
      project → **Link a billing account**.
   3. Firestore → `aiConfig/global` → `enabled` = `true`.
