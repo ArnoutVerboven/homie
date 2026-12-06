@@ -104,19 +104,30 @@ say "Enabling the APIs Terraform needs to start"
 gcloud services enable cloudresourcemanager.googleapis.com serviceusage.googleapis.com iam.googleapis.com \
   cloudbilling.googleapis.com billingbudgets.googleapis.com storage.googleapis.com pubsub.googleapis.com
 
+# Freshly enabled APIs can take a few minutes to answer: retry Terraform instead of failing.
+apply() {
+  for wait in 0 60 120 180; do
+    [ "$wait" = 0 ] || { echo "Google is still switching APIs on; retrying in $wait s…"; sleep "$wait"; }
+    tf apply -input=false -auto-approve "$@" && return 0
+  done
+  return 1
+}
+
 # --- 2. Terraform -------------------------------------------------------------------------------
 say "Terraform: foundation (state bucket, GitHub login, budget alert)"
 BUCKET="${PROJECT}-tfstate"
 cd "$HERE/bootstrap"
 VARS=(-var "project_id=$PROJECT" -var "billing_account=$BILLING" -var "github_repo=$REPO" -var "budget_amount=$BUDGET_EUR")
-if gcloud storage buckets describe "gs://$BUCKET" >/dev/null 2>&1; then
+# A local state file means an earlier first run stopped half-way: finish it locally, then move
+# the state into the bucket.
+if [ ! -s terraform.tfstate ] && gcloud storage buckets describe "gs://$BUCKET" >/dev/null 2>&1; then
   tf init -input=false -reconfigure -backend-config="bucket=$BUCKET" >/dev/null
-  tf apply -input=false -auto-approve "${VARS[@]}"
+  apply "${VARS[@]}"
 else
   printf 'terraform {\n  backend "local" {}\n}\n' > backend_override.tf
   trap 'rm -f "$HERE/bootstrap/backend_override.tf"' EXIT
   tf init -input=false -reconfigure >/dev/null
-  tf apply -input=false -auto-approve "${VARS[@]}"
+  apply "${VARS[@]}"
   rm -f backend_override.tf
   tf init -input=false -migrate-state -force-copy -backend-config="bucket=$BUCKET" >/dev/null
   rm -f terraform.tfstate terraform.tfstate.backup
@@ -127,8 +138,7 @@ say "Terraform: the app (Firebase, Firestore, Storage, Hosting, App Check, servi
 cd "$HERE/main"
 tf init -input=false -reconfigure -backend-config="bucket=$BUCKET" >/dev/null
 MAIN_VARS=(-var "project_id=$PROJECT" -var "github_repo=$REPO" -var "alert_email=$EMAIL")
-# New projects sometimes need a minute before freshly enabled APIs answer: retry once.
-tf apply -input=false -auto-approve "${MAIN_VARS[@]}" || { echo "Retrying in 60 s…"; sleep 60; tf apply -input=false -auto-approve "${MAIN_VARS[@]}"; }
+apply "${MAIN_VARS[@]}"
 WEB="$(tf output -json web_config)"
 DEPLOY_SA="$(tf output -raw deploy_service_account)"
 
