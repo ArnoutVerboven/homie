@@ -1,137 +1,96 @@
-# What you need to set up
+# Set up Homie (from your phone, ~15 minutes)
 
-Homie runs on the same stack as Moe's Garden (Firebase Hosting, Firestore, Storage and Cloud
-Functions on GCP, Terraform with keyless GitHub deploys) with three production upgrades:
+You need: the GitHub app (or github.com) and a browser. Everything else runs in Google Cloud
+Shell, a free terminal in the browser that is already logged in to your Google account.
 
-- **two projects**, `homie-staging` and `homie-prod`, so customer data never meets test data;
-- **Identity Platform** auth (open sign-up, e-mail link, MFA) instead of an allow-list;
-- **Claude on Vertex AI** for the agent and document reading, billed on your GCP invoice, no API key.
+What gets created: a new Google Cloud project `homie-xxxx` on the billing account that pays for
+Moe's Garden, with Firebase (Hosting, Firestore, Storage, Functions), Gemini on Vertex AI, a
+budget alert at €25/month and an AI budget of €10/month. Cost at your own usage: a few euros a
+month at most (mostly Gemini; Quick costs about €0.001–0.01 per diagnosis step).
 
-Nothing here is needed to run the app locally: `pnpm install && pnpm dev` starts it in demo mode
-(sample house, playbook-driven diagnosis, nothing leaves the browser).
+## 1. Merge the pull request (1 min)
 
-Time needed: about 1.5 hours for the first environment, 30 minutes for the second.
+Open the pull request in the GitHub app → **Merge pull request** → **Confirm**.
+<https://github.com/ArnoutVerboven/homie/pulls>
 
-## 0. Decisions to make first (≈ 10 min)
+CI on `main` runs, and skips the deploy because nothing is set up yet. That is expected.
 
-| Decision | Default in the repo | Change in |
-| --- | --- | --- |
-| Product name / domain | "Homie", `*.web.app` | `index.html`, `infra/main/envs/prod.tfvars` (`app_domains`) |
-| Project ids | `homie-staging`, `homie-prod` | `.firebaserc`, `infra/main/envs/*.tfvars` |
-| Region | `europe-west1` (Belgium) for data, Vertex `eu` for Claude | `infra/main/variables.tf`, function param `CLAUDE_REGION` |
-| GCP organization | Personal projects work. For a company, create a Cloud Identity / Workspace organization and put both projects in a `homie` folder: org policies, central billing, and you can give staff access without sharing your personal account. | console |
+## 2. Run the setup script in Cloud Shell (10 min, mostly waiting)
 
-## 1. Create the two projects (≈ 10 min, owner)
+1. Open <https://shell.cloud.google.com/?show=terminal> and log in with the Google account that
+   owns Moe's Garden. Tap **Authorize** if it asks.
+2. Paste this line and press Enter:
 
-For each of `homie-staging` and `homie-prod`:
+   ```
+   gh auth status || gh auth login -h github.com -p https -w; [ -d homie ] && git -C homie pull || gh repo clone ArnoutVerboven/homie; homie/infra/setup.sh
+   ```
 
-1. <https://console.firebase.google.com> → **Add project** → choose "add Firebase to an existing
-   Google Cloud project" if you created it in the Cloud console (preferred with an organization),
-   or let Firebase create it. Disable Google Analytics for now (you'll add analytics with consent later).
-2. **Upgrade to Blaze** (bottom left) and link your existing billing account. Functions, Identity
-   Platform and Vertex AI need it.
+   `gh` asks you to log in the first time: press Enter for each default. It shows a code like
+   `ABCD-1234`; open <https://github.com/login/device> in another tab, paste the code,
+   **Authorize**, and come back.
+   (`gh: command not found`? Run `sudo apt-get install -y gh` and paste the line again.)
+3. Wait. Terraform prints a lot; it ends with **✅ Done** and two links.
 
-## 2. Enable Claude in Vertex AI Model Garden (≈ 5 min per project, owner)
+Running the same line again is safe: it updates the code and reuses the same project (saved in
+`~/.homie-project`).
+Different billing account: `BILLING=XXXXXX-XXXXXX-XXXXXX homie/infra/setup.sh`.
+Different AI budget: `AI_BUDGET_EUR=20 homie/infra/setup.sh` (first run only; later, edit
+`aiConfig/global` in the console).
 
-Vertex AI needs a one-time enablement per model per project; Terraform cannot accept the terms.
+## 3. Switch on Google sign-in (1 min)
 
-1. Cloud console → **Vertex AI → Model Garden** → search **Claude Opus 5.5** → **Enable** and accept
-   the terms. Repeat for **Claude Opus 4.8** (the fallback when a request is refused).
-2. Check the model is offered in the `eu` region (the function param `CLAUDE_REGION`). If it is not
-   listed for `eu`, set `CLAUDE_REGION=global` in `functions/.env.<project-id>` and note that in
-   the privacy policy (processing may leave the EU).
-3. **Quotas**: Vertex AI → Quotas → filter on the Anthropic model → request enough
-   tokens-per-minute for launch (start with what the console offers; the per-user daily limit in
-   `functions/src/policy.ts` bounds the cost).
+Tap the first link the script printed
+(`https://console.firebase.google.com/project/<your project>/authentication/providers`):
+**Get started** → **Google** → **Enable** → pick your e-mail as support e-mail → **Save**.
 
-## 3. Terraform bootstrap (≈ 15 min per project, owner, Cloud Shell)
+## 4. Open the app
 
-Same procedure as Moe's Garden (`infra/bootstrap.sh` downloads a checksum-verified Terraform):
+When the deploy is green (<https://github.com/ArnoutVerboven/homie/actions/workflows/deploy.yml>,
+about 5 minutes), open `https://<your project>.web.app`, tap **Sign in**, and try:
 
-```sh
-gh auth login
-gh repo clone ArnoutVerboven/homie && cd homie
-PROJECT=homie-staging infra/bootstrap.sh   # type "yes" at the plan
-PROJECT=homie-prod    infra/bootstrap.sh
-```
+- **Edit** → tap 🔌 Socket → tap in a room. Tap the new socket to rename it, move it, change its
+  circuit or delete it. ↶ undoes.
+- **Report fault** → pick a symptom → AI **Quick** or **Thorough** → start.
 
-It creates the state bucket, the `terraform-ci` (main only) and `terraform-plan` (read-only)
-service accounts, the GitHub Workload Identity pool and a monthly budget (€200 by default, set
-`budget_amount`), and prints the variables for step 4.
+Tip: in Safari/Chrome use **Share → Add to Home Screen** to get it as an app.
 
-### Who may do what
+## Day to day
 
-| Account | Can | Google accepts it from |
-| --- | --- | --- |
-| `terraform-ci` | change anything in the project | workflow runs on `main` |
-| `terraform-plan` | read the project and the state | any branch / pull request |
-| `firebase-deploy` | publish Hosting, rules, indexes, functions; no user data | staging: `main`; prod: GitHub environment `production` |
-| `homie-functions` | call Claude, read/write Firestore, read uploads | runtime only |
-
-## 4. GitHub environments (≈ 10 min)
-
-Repository → **Settings → Environments**:
-
-1. Create **staging** and **production**.
-2. On **production**: add yourself under *Required reviewers*, and *Deployment branches* = `main`
-   plus release tags. (Pull-request Terraform plans for production then also wait for a click.)
-3. In each environment add the **variables** printed by the bootstrap for that project, plus:
-   - `FIREBASE_PROJECT_ID` = `homie-staging` / `homie-prod`
-   - `GCP_DEPLOY_SERVICE_ACCOUNT` = `firebase-deploy@<project>.iam.gserviceaccount.com`
-   - `ALERT_EMAIL` (optional) = where function-error alerts go
-
-None of these are secrets; they only work for workflows of this repository.
-
-## 5. First apply (≈ 15 min)
-
-1. Merge this branch to `main` (or run **Actions → Infra → Run workflow** on main). The Infra
-   workflow applies staging, then waits for your approval for production.
-2. Copy the `web_config` output of each apply into `.env.staging` and `.env.production`
-   (public values; commit them).
-3. Things Terraform does not do, in the Firebase console of each project:
-   - **Authentication → Sign-in method**: enable **Google** (and **Apple** for iOS users later).
-     Phone (SMS) MFA is enabled by Terraform; set the SMS region policy to Belgium/EU only.
-   - **Authentication → Templates**: e-mail sender name and the sign-in link text (NL/FR/EN).
-   - Google Cloud console → **APIs & Services → Credentials** → *Web client (auto created by Google
-     Service)*: add `https://<project>.web.app` and `https://<project>.web.app/__/auth/handler`
-     (or your custom domain) as origin / redirect URI.
-4. Push anything to `main`: CI deploys to staging. Open `https://homie-staging.web.app`.
-5. Production: **Actions → Deploy → Run workflow → production**, approve.
-
-## 6. Custom domain (≈ 15 min + DNS wait)
-
-Hosting → **Add custom domain** (e.g. `app.<yourdomain>`), add the DNS records. Then add the
-domain to `app_domains` in `infra/main/envs/prod.tfvars` (sign-in, App Check and Storage CORS
-follow), and set `VITE_FIREBASE_AUTH_DOMAIN` to it.
-
-## 7. App Check enforcement (after a week of real traffic)
-
-App Check starts *unenforced*. When **App Check → APIs** shows nearly all requests verified, add
-the services to `app_check_enforced` in `prod.tfvars` and set the function param
-`ENFORCE_APP_CHECK=true`.
-
-## 8. Before the first real customer (not engineering, but blocking)
-
-- **Safety review**: have a certified electrician review `src/domain/safety.ts`,
-  `src/domain/playbooks.ts` and the diagnosis prompt (`functions/src/prompt.ts`) against the AREI.
-  Document the review (docs/safety.md §6).
-- **Legal**: terms of use (guidance, not a professional inspection; liability limits), privacy
-  policy (GDPR: photos of the home, location, AI processing in the EU), DPA with Google covers
-  Vertex AI. Consider professional liability insurance.
-- **Competence verification**: a back-office step to verify BA4/BA5 certificates before setting
-  `competenceVerified` (until then every user is treated as a homeowner).
-- **Electrician network**: escalations end in a hand-over note; decide whether you route them to
-  partner electricians (and how they get access to the twin: the `electrician` member role).
-
-## Costs to expect
-
-| Item | Rough monthly cost |
+| I want to… | Do this |
 | --- | --- |
-| Hosting, Firestore, Storage, Functions at early scale | € 0–30 |
-| Identity Platform | free up to 50k monthly active users (SMS MFA billed per message) |
-| Claude (diagnosis): ~10–30 model steps per diagnosis | a few € cents to tens of cents per step depending on context; cache hits on the system prompt cut this |
-| Claude (extraction): one call per uploaded page/photo | similar per upload |
-| Budget alert | €200 default, e-mails at 50/90/100 % |
+| Ship a change | Merge to `main`; CI deploys automatically |
+| Switch AI off / on | Firestore console → `aiConfig/global` → `enabled` |
+| Change the AI budget | same document → `budgetEur` (euros per month) |
+| Let someone else use the AI | Firestore → `allowlist` → **Add document**, id = their e-mail (lower case), any field |
+| See what the AI told someone | Firestore → `diagnoses` → a document → `steps` |
+| Check costs | <https://console.cloud.google.com/billing> (budget e-mails at 50/90/100 %) |
 
-Check current Vertex AI prices for Claude before launch; the daily per-user limits in
-`functions/src/policy.ts` are the hard stop.
+Links (replace `<project>`): Firestore
+`https://console.firebase.google.com/project/<project>/firestore`, function logs
+`https://console.cloud.google.com/run?project=<project>`.
+
+## If something goes wrong
+
+- **Script stops at "No open billing account"**: create or reopen one at
+  <https://console.cloud.google.com/billing>, then run the line from step 2 again.
+- **Terraform error about an API "not used before or disabled"**: wait a minute and run again
+  (new projects take a moment).
+- **Deploy job fails at "Deploy"** on the very first run: re-run it (Actions → the run →
+  **Re-run jobs**). Cloud Functions sometimes needs a second try right after its APIs are enabled.
+- **App says "This account is not on the allowlist"**: the e-mail in `allowlist/` must match
+  your Google account exactly, in lower case.
+- **"The monthly AI budget is used up"**: raise `budgetEur` and set `enabled` back to `true`.
+
+You can also give me (Claude) access instead: tell me in a session, and I will say exactly which
+permission to grant and where. Never paste keys or passwords in the chat.
+
+## Before real customers
+
+Still to do, not needed for trying it yourself:
+
+1. Certified electrician reviews `src/domain/safety.ts`, `playbooks.ts`, `functions/src/prompt.ts`
+   (docs/safety.md §6).
+2. Privacy policy and terms (home data, photos, AI processing by Google).
+3. A separate production project and stricter sign-in (ADR-008 lists what to revisit).
+4. App Check enforcement once the console shows verified traffic (`app_check_enforced` in
+   `infra/main/variables.tf`).

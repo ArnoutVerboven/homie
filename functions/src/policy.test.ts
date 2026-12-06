@@ -1,13 +1,17 @@
-import { effectiveCompetence, requestProblem, verdictsFor } from './policy'
+import { costEur, denyReason, effectiveCompetence, mergeParts, pickModel, requestProblem, verdictsFor } from './policy'
 import { TOOL_DECLARATIONS, ToolInputs } from '../../src/ai/tools'
+import { SAMPLE_SITE } from '../../src/domain/sampleSite'
 
-const ok = { siteId: 's1', faultId: 'f1', diagnosisId: 'd1', messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] }
+const fault = { id: 'f1', siteId: SAMPLE_SITE.id, symptom: 'rcd_trips', description: '', componentIds: [], photoIds: [], status: 'open', createdAt: '2026-12-01T00:00:00Z' }
+const ok = { diagnosisId: 'd1', model: 'gemini-3.5-flash-lite', site: SAMPLE_SITE, fault, contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }
 
 describe('requestProblem', () => {
   it('accepts a minimal request', () => expect(requestProblem(ok)).toBeNull())
-  it('rejects path-like ids', () => expect(requestProblem({ ...ok, siteId: '../x' })).not.toBeNull())
-  it('rejects a conversation starting with the assistant', () =>
-    expect(requestProblem({ ...ok, messages: [{ role: 'assistant', content: [{ type: 'text', text: 'x' }] }] })).not.toBeNull())
+  it('rejects path-like ids', () => expect(requestProblem({ ...ok, diagnosisId: '../x' })).not.toBeNull())
+  it('rejects a conversation starting with the model', () =>
+    expect(requestProblem({ ...ok, contents: [{ role: 'model', parts: [{ text: 'x' }] }] })).not.toBeNull())
+  it('rejects client-supplied inline data (no uploads through the agent)', () =>
+    expect(requestProblem({ ...ok, contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'x', data: 'y' } }] }] })).not.toBeNull())
 })
 
 describe('effectiveCompetence', () => {
@@ -19,10 +23,33 @@ describe('effectiveCompetence', () => {
 describe('verdictsFor', () => {
   it('blocks a live measurement for a homeowner whatever the model claimed', () => {
     const v = verdictsFor(
-      [{ type: 'tool_use', id: 't1', name: 'propose_step', input: { kind: 'measure', title: 'V', instructions: 'measure', hazards: ['live_measurement'], requires: 'BA1' } }],
+      [
+        { text: 'Let us measure.' },
+        { functionCall: { name: 'propose_step', args: { kind: 'measure', title: 'V', instructions: 'measure', hazards: ['live_measurement'], requires: 'BA1' } } },
+      ],
       'BA1',
     )
-    expect(v.t1?.allowed).toBe(false)
+    expect(v['1']?.allowed).toBe(false)
+    expect(v['0']).toBeUndefined()
+  })
+})
+
+describe('budget and models', () => {
+  it('denies when switched off, over budget or not allow-listed', () => {
+    expect(denyReason(true, { enabled: false }, 0)).not.toBeNull()
+    expect(denyReason(true, { budgetEur: 5 }, 5)).not.toBeNull()
+    expect(denyReason(false, {}, 0)).not.toBeNull()
+    expect(denyReason(false, { allAccounts: true }, 0)).toBeNull()
+    expect(denyReason(true, {}, 0)).toBeNull()
+  })
+  it('falls back to the first model for an unknown id', () => expect(pickModel('nope', {}).id).toBe('gemini-3.5-flash-lite'))
+  it('prices tokens per million', () => expect(costEur('gemini-3.5-flash-lite', 1_000_000, 0)).toBeCloseTo(0.25))
+})
+
+describe('mergeParts', () => {
+  it('joins streamed text and keeps the signature on the function call', () => {
+    const p = mergeParts(mergeParts([], [{ text: 'a' }]), [{ text: 'b' }, { functionCall: { name: 'x' }, thoughtSignature: 'sig' }])
+    expect(p).toEqual([{ text: 'ab' }, { functionCall: { name: 'x' }, thoughtSignature: 'sig' }])
   })
 })
 

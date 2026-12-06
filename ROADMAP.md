@@ -4,9 +4,10 @@
 - [x] Twin schema, topology, safety policy, playbooks (tested)
 - [x] 3D viewer with rooms, components, schematic circuits, health, fault pins
 - [x] Fault reporting, diagnosis flow with step cards and isolation checklist (demo playbook)
-- [x] `diagnoseStep` (Claude on Vertex) and `extractEvidence` functions
-- [x] Firestore/Storage rules, Terraform (bootstrap + main, staging/prod), CI/deploy/infra workflows
-- [ ] Owner setup (docs/setup.md) and first deploy to staging
+- [x] `diagnoseStep` (Gemini on Vertex, Quick/Thorough) and `extractEvidence` functions
+- [x] Firestore/Storage rules, Terraform (bootstrap + main, one project), CI/deploy/infra workflows
+- [x] Manual editing: add/move/delete points, circuit guess, undo/redo, saved locally + cloud sync
+- [ ] Owner setup (docs/setup.md, ~15 min from a phone) and first deploy
 - [ ] Safety review by a certified electrician
 
 ## M1 Accounts and persistence
@@ -20,7 +21,7 @@
 - Guided circuit-mapping walk; extraction evals on real Belgian documents
 
 ## M3 Diagnosis in production
-- Real transport, photo answers in steps (Claude reads the photo), voice input
+- Real transport, photo answers in steps (the model reads the photo), voice input
 - Diagnosis evals with simulated users; audit review tooling; hand-over PDF / share link
 - Electrician hand-over and partner routing
 

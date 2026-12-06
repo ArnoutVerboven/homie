@@ -51,7 +51,7 @@ equipment, mention re-inspection after changes, slow down and refer when the use
 
 ## 5. Audit
 
-Every model step and its verdicts are stored (`diagnoses/{id}/steps`). Retention and access are
+Every model step and its verdicts are stored (`diagnoses/{uid}_{id}/steps`). Retention and access are
 part of the privacy policy. Review a sample weekly in the first months; any step that should have
 been blocked becomes a policy test and an eval case.
 

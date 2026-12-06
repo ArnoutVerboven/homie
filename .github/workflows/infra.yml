@@ -1,10 +1,10 @@
 name: Infra
 
-# Terraform per environment (docs/setup.md §3).
-# - Pull requests touching infra/: fmt + validate, plan for staging and prod (read-only account).
-# - Push to main touching infra/: apply staging, then prod (prod waits for the "production"
-#   environment's reviewers).
-# Variables are GitHub environment variables printed by infra/bootstrap.sh for each project.
+# Terraform for the one project (ADR-008). infra/setup.sh does the first apply from Cloud Shell;
+# afterwards changes go through here.
+# - Pull requests touching infra/: fmt + validate + plan (read-only account).
+# - Push to main touching infra/: apply.
+# Repository variables are set by infra/setup.sh; without them only fmt/validate run.
 
 on:
   pull_request:
@@ -40,18 +40,13 @@ jobs:
 
   terraform:
     needs: check
-    strategy:
-      max-parallel: 1
-      matrix:
-        env: [staging, production]
     runs-on: ubuntu-latest
-    environment: ${{ matrix.env }}
     concurrency:
-      group: infra-${{ matrix.env }}
+      group: infra
       cancel-in-progress: false
     env:
       ON_MAIN: ${{ github.ref == 'refs/heads/main' }}
-      TFVARS: envs/${{ matrix.env == 'production' && 'prod' || 'staging' }}.tfvars
+      TF_VAR_project_id: ${{ vars.FIREBASE_PROJECT_ID }}
       TF_VAR_alert_email: ${{ vars.ALERT_EMAIL }}
       ACCOUNT: ${{ github.ref == 'refs/heads/main' && vars.GCP_TERRAFORM_SERVICE_ACCOUNT || vars.GCP_TERRAFORM_PLAN_SERVICE_ACCOUNT }}
     steps:
@@ -60,8 +55,8 @@ jobs:
           WIF: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           BUCKET: ${{ vars.GCP_TFSTATE_BUCKET }}
         run: |
-          if [ -n "$WIF" ] && [ -n "$ACCOUNT" ] && [ -n "$BUCKET" ]; then echo "on=true" >> "$GITHUB_OUTPUT"
-          else echo "on=false" >> "$GITHUB_OUTPUT"; echo "::notice::${{ matrix.env }} not bootstrapped yet. Skipping."; fi
+          if [ -n "$WIF" ] && [ -n "$ACCOUNT" ] && [ -n "$BUCKET" ] && [ -n "$TF_VAR_project_id" ]; then echo "on=true" >> "$GITHUB_OUTPUT"
+          else echo "on=false" >> "$GITHUB_OUTPUT"; echo "::notice::Not set up yet (docs/setup.md). Skipping."; fi
       - if: steps.cfg.outputs.on == 'true'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - if: steps.cfg.outputs.on == 'true'
@@ -79,6 +74,6 @@ jobs:
         run: |
           terraform init -input=false -backend-config="bucket=${{ vars.GCP_TFSTATE_BUCKET }}"
           LOCK=$([ "$ON_MAIN" = true ] && echo "" || echo "-lock=false")
-          terraform plan -input=false $LOCK -var-file="$TFVARS" -out=tfplan -no-color | tee plan.txt
-          { echo '### Plan (${{ matrix.env }})'; echo '```'; tail -c 60000 plan.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          terraform plan -input=false $LOCK -out=tfplan -no-color | tee plan.txt
+          { echo '### Plan'; echo '```'; tail -c 60000 plan.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           if [ "$ON_MAIN" = true ]; then terraform apply -input=false tfplan; fi

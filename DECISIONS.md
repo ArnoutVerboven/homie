@@ -1,11 +1,11 @@
 # Decisions (ADRs)
 
-## ADR-001 Firebase on GCP, two projects
+## ADR-001 Firebase on GCP, two projects (superseded by ADR-008)
 Same stack as Moe's Garden (known, cheap at low scale, Terraform + keyless deploys already proven).
 Separate `homie-staging` and `homie-prod` projects: customer home data never shares a project with
 test builds; prod deploys need a reviewer (GitHub environment `production`).
 
-## ADR-002 Claude on Vertex AI
+## ADR-002 Claude on Vertex AI (superseded by ADR-009)
 Billing, auth (service account), EU processing and DPA come from GCP. Diagnosis needs strong
 multi-step reasoning with tools; extraction needs reading handwriting and symbols in photos/PDFs.
 Model and region are function params; the SDK refusal-fallback middleware handles refusals.
@@ -26,5 +26,27 @@ as schematic and dashed unless documented. Geometry can be coarse.
 Twins are assembled from imperfect evidence. Every element records where it came from and how sure
 we are; the UI and the agent treat inferred facts as hypotheses to verify.
 
-## ADR-007 Identity Platform instead of an allow-list
+## ADR-007 Identity Platform instead of an allow-list (superseded by ADR-008)
 Open sign-up, e-mail link, MFA (required later for electricians and staff), blocking functions.
+
+## ADR-008 One project, Google sign-in, allowlist, twin in the browser (2026-12)
+For the first months simplicity beats separation: one project created by `infra/setup.sh` from
+Cloud Shell (a phone is enough), GitHub repository variables instead of environments, Google
+sign-in switched on in the console, AI only for `allowlist/{email}` (as Moe's Garden). The twin
+lives in the browser (localStorage, undo history) and is mirrored to `sites/{uid}` as JSON text
+when signed in; every `diagnoseStep` request carries the twin and the fault, so the AI works
+without a cloud twin. The safety policy never depends on that client data (hazards + verified
+competence only). Revisit before the first paying customer: a separate prod project, Identity
+Platform, server-owned twins.
+
+## ADR-009 Gemini on Vertex AI, Quick/Thorough toggle (2026-12)
+Cheap first: Quick (`gemini-3.5-flash-lite`) by default, Thorough (`gemini-3.5-pro`, fallbacks)
+per diagnosis, same model list, prices and `aiConfig/global` switch/budget as Moe's Garden. The
+server keeps Gemini's thought signatures, re-vets every `propose_step` and stops AI when the
+monthly budget is reached. Extraction uses the Thorough model with a JSON schema from zod.
+
+## ADR-010 Manual editing as pure functions with snapshot undo (2026-12)
+werf's rules, smaller: pick an item, tap where it goes, no dialogs, snap to walls (not a grid),
+one undo step per edit. Edits are pure `Site → Site` functions (`src/domain/edit.ts`, tested);
+the store keeps up to 50 snapshots. A guessed circuit is marked as a guess (confidence < 1) until
+the user picks one.

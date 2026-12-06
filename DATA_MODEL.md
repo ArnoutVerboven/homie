@@ -23,10 +23,13 @@ Source of truth: `src/domain/model.ts` (zod). Summary:
 | Path | Written by | Notes |
 | --- | --- | --- |
 | `users/{uid}` | user (not `competenceVerified`) | locale, declared competence |
-| `sites/{siteId}` | owner/editor | `members: {uid: owner\|editor\|viewer\|electrician}`, `twin: Site` |
+| `sites/{siteId}` | owner/editor | `members: {uid: owner\|editor\|viewer\|electrician}`, `twinJson` (a `Site` as JSON text: Firestore has no nested arrays). For now one site per user, id = uid (ADR-008) |
 | `sites/{siteId}/faults/{id}` | members | |
 | `sites/{siteId}/evidence/{id}` | editor creates; function writes `fragment`, `status` | upload registry |
-| `sites/{siteId}/diagnoses/{id}` (+ `steps/{n}`) | functions only | audit trail |
+| `diagnoses/{uid}_{id}` (+ `steps/{n}`) | functions only; the user reads their own | audit trail |
+| `allowlist/{email}` | admin (console) | who may use AI |
+| `aiConfig/global` | admin (console); functions switch AI off at the budget | `enabled`, `budgetEur`, `allAccounts`, `models`, `prices` (docs/ai.md) |
+| `aiSpend/{YYYY-MM}` | functions only | `costEur` this month |
 | `usage/{key}_{day}` | functions only | daily limits, TTL `expireAt` |
 
 Storage: `sites/{siteId}/evidence/{file}` in the `<project>-evidence` bucket.

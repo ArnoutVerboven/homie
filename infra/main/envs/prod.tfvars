@@ -1,5 +1,0 @@
-project_id         = "homie-prod"
-environment        = "prod"
-deploy_principal   = "subject/repo:ArnoutVerboven/homie:environment:production"
-app_domains        = [] # add your custom domain, e.g. "app.example.com"
-app_check_enforced = [] # then "firestore.googleapis.com", "firebasestorage.googleapis.com"

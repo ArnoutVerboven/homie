@@ -1,48 +1,73 @@
 /**
  * Homie backend, Cloud Functions 2nd gen in europe-west1 (docs/ai.md):
  *
- * - diagnoseStep     one streamed step of the diagnosis agent (Claude on Vertex AI). Adds the
- *                    system prompt, the site twin and the tools; returns server-side safety
- *                    verdicts; writes an audit record of every step.
+ * - diagnoseStep     one streamed step of the diagnosis agent (Gemini on Vertex AI). Adds the
+ *                    system prompt, the twin and the tools; returns server-side safety verdicts;
+ *                    records cost against the monthly budget; writes an audit record per step.
  * - extractEvidence  Firestore trigger: an uploaded document/photo → structured twin fragment.
  *
- * The tools run in the browser (src/ai/agent.ts); these functions never change the twin except
- * through the extraction fragments, which the user confirms before they are merged.
+ * Access is Moe's Garden's: `allowlist/{email}` (or `aiConfig/global.allAccounts`), the admin
+ * switch `aiConfig/global.enabled` and a monthly budget `aiConfig/global.budgetEur`.
+ * The tools run in the browser (src/ai/agent.ts).
  */
 import { initializeApp } from 'firebase-admin/app'
-import { FieldValue, getFirestore } from 'firebase-admin/firestore'
+import { FieldValue, getFirestore, Timestamp } from 'firebase-admin/firestore'
 import { getStorage } from 'firebase-admin/storage'
-import { HttpsError, onCall } from 'firebase-functions/v2/https'
+import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/v2/https'
 import { onDocumentCreated } from 'firebase-functions/v2/firestore'
 import { setGlobalOptions } from 'firebase-functions/v2'
 import { defineBoolean, defineString } from 'firebase-functions/params'
 import { logger } from 'firebase-functions'
-import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
-import type Anthropic from '@anthropic-ai/sdk'
-import { claude, CLAUDE_MODEL } from './claude'
+import { GoogleGenAI } from '@google/genai'
+import { z } from 'zod'
 import { DIAGNOSIS_SYSTEM, EXTRACTION_SYSTEM, siteContext } from './prompt'
-import { LIMITS, effectiveCompetence, requestProblem, verdictsFor } from './policy'
+import {
+  LIMITS,
+  costEur,
+  denyReason,
+  effectiveCompetence,
+  isUnknownModel,
+  mergeParts,
+  pickModel,
+  requestProblem,
+  verdictsFor,
+  type GlobalConfig,
+} from './policy'
 import { TOOL_DECLARATIONS } from '../../src/ai/tools'
-import { Fault, Site } from '../../src/domain/model'
+import { MODELS } from '../../src/ai/models'
 import { isEmergency } from '../../src/domain/safety'
 import { Extraction } from '../../src/domain/extraction'
-import type { DiagnoseStepChunk, DiagnoseStepRequest, DiagnoseStepResult } from '../../src/ai/protocol'
+import type { DiagnoseStepChunk, DiagnoseStepRequest, DiagnoseStepResult, Part } from '../../src/ai/protocol'
 
 initializeApp()
 const db = getFirestore()
 
 const SERVICE_ACCOUNT = defineString('FUNCTIONS_SERVICE_ACCOUNT', { default: 'homie-functions@' })
+const VERTEX_LOCATION = defineString('VERTEX_LOCATION', { default: 'global' })
 const ENFORCE_APP_CHECK = defineBoolean('ENFORCE_APP_CHECK', { default: false })
 
-setGlobalOptions({ region: 'europe-west1', serviceAccount: SERVICE_ACCOUNT, maxInstances: 20 })
+setGlobalOptions({ region: 'europe-west1', serviceAccount: SERVICE_ACCOUNT, maxInstances: 10 })
+
+const project = () => process.env.GCLOUD_PROJECT ?? process.env.GOOGLE_CLOUD_PROJECT ?? ''
+let genai: GoogleGenAI | null = null
+const ai = () => (genai ??= new GoogleGenAI({ vertexai: true, project: project(), location: VERTEX_LOCATION.value() }))
 
 const day = () => new Date().toISOString().slice(0, 10)
+const month = () => new Date().toISOString().slice(0, 7)
 
-async function requireMember(siteId: string, uid: string) {
-  const snap = await db.doc(`sites/${siteId}`).get()
-  const members = (snap.get('members') ?? {}) as Record<string, string>
-  if (!snap.exists || !members[uid]) throw new HttpsError('permission-denied', 'Not a member of this site')
-  return snap
+type Caller = { uid: string; email: string; cfg: GlobalConfig; spentEur: number }
+
+/** Signed in, allow-listed (or allAccounts), AI on and under budget. */
+async function caller(req: CallableRequest<unknown>): Promise<Caller> {
+  const uid = req.auth?.uid
+  const email = req.auth?.token.email?.toLowerCase()
+  if (!uid || !email) throw new HttpsError('unauthenticated', 'Sign in first.')
+  const [allow, cfgSnap, spend] = await Promise.all([db.doc(`allowlist/${email}`).get(), db.doc('aiConfig/global').get(), db.doc(`aiSpend/${month()}`).get()])
+  const cfg = (cfgSnap.data() ?? {}) as GlobalConfig
+  const spentEur = Number(spend.get('costEur') ?? 0)
+  const deny = denyReason(allow.exists, cfg, spentEur)
+  if (deny) throw new HttpsError('permission-denied', deny)
+  return { uid, email, cfg, spentEur }
 }
 
 /** Counts a unit against a daily limit in one transaction; throws when exhausted. */
@@ -55,69 +80,113 @@ async function charge(key: string, limit: number) {
   })
 }
 
-export const diagnoseStep = onCall(
-  { timeoutSeconds: LIMITS.stepTimeoutSeconds, memory: '512MiB', enforceAppCheck: ENFORCE_APP_CHECK },
-  async (request, response): Promise<DiagnoseStepResult> => {
-    const uid = request.auth?.uid
-    if (!uid) throw new HttpsError('unauthenticated', 'Sign in first')
+/** Adds to the month's spend; switches AI off for everyone once the budget is reached. */
+async function recordCost(cfg: GlobalConfig, spentEur: number, eur: number) {
+  if (!eur) return
+  await db.doc(`aiSpend/${month()}`).set({ costEur: FieldValue.increment(eur), updatedAt: Timestamp.now() }, { merge: true })
+  const budget = cfg.budgetEur ?? 10
+  if (spentEur + eur >= budget) {
+    logger.warn('AI budget reached, switching AI off', { budget })
+    await db.doc('aiConfig/global').set({ enabled: false, disabledReason: `Monthly budget of €${budget} reached (${month()})` }, { merge: true })
+  }
+}
+
+export const diagnoseStep = onCall<DiagnoseStepRequest, Promise<DiagnoseStepResult>, DiagnoseStepChunk>(
+  { timeoutSeconds: LIMITS.stepTimeoutSeconds + 15, memory: '512MiB', enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request, response) => {
+    const c = await caller(request)
     const problem = requestProblem(request.data)
     if (problem) throw new HttpsError('invalid-argument', problem)
-    const req = request.data as DiagnoseStepRequest
+    const req = request.data
+    if (isEmergency(req.fault.symptom)) throw new HttpsError('failed-precondition', 'Emergency symptoms are not diagnosed remotely')
 
-    const siteSnap = await requireMember(req.siteId, uid)
-    const site = Site.parse(siteSnap.get('twin'))
-    const faultSnap = await db.doc(`sites/${req.siteId}/faults/${req.faultId}`).get()
-    const fault = Fault.parse({ id: faultSnap.id, ...faultSnap.data() })
-    if (isEmergency(fault.symptom)) throw new HttpsError('failed-precondition', 'Emergency symptoms are not diagnosed remotely')
-
-    const diagRef = db.doc(`sites/${req.siteId}/diagnoses/${req.diagnosisId}`)
+    // Audit docs are keyed by uid so one user can never append to another's diagnosis.
+    const diagRef = db.doc(`diagnoses/${c.uid}_${req.diagnosisId}`)
     const steps = ((await diagRef.get()).get('steps') as number | undefined) ?? 0
     if (steps >= LIMITS.stepsPerDiagnosis) throw new HttpsError('resource-exhausted', 'This diagnosis is too long; start a new one or call an electrician')
-    await charge(`steps_${uid}`, LIMITS.stepsPerUserPerDay)
+    await charge(`steps_${c.uid}`, LIMITS.stepsPerUserPerDay)
 
-    const competence = effectiveCompetence((await db.doc(`users/${uid}`).get()).data())
+    const competence = effectiveCompetence((await db.doc(`users/${c.uid}`).get()).data())
+    const picked = pickModel(req.model, c.cfg)
+    const candidates = [picked.id, ...(picked.fallbacks ?? [])]
 
-    const stream = claude().beta.messages.stream({
-      model: CLAUDE_MODEL.value(),
-      max_tokens: 16000,
-      thinking: { type: 'adaptive', display: 'summarized' },
-      output_config: { effort: 'high' },
-      system: [
-        { type: 'text', text: DIAGNOSIS_SYSTEM, cache_control: { type: 'ephemeral' } },
-        { type: 'text', text: siteContext(site, fault, competence) },
-      ],
-      tools: TOOL_DECLARATIONS as Anthropic.Beta.BetaTool[],
-      messages: req.messages as Anthropic.Beta.BetaMessageParam[],
-    })
-    stream.on('text', (text) => void response?.sendChunk({ type: 'text', text } satisfies DiagnoseStepChunk))
-    stream.on('thinking', (text) => void response?.sendChunk({ type: 'thinking', text } satisfies DiagnoseStepChunk))
-    const msg = await stream.finalMessage()
+    const abort = new AbortController()
+    const timer = setTimeout(() => abort.abort(), LIMITS.stepTimeoutSeconds * 1000)
+    let parts: Part[] = []
+    let inTokens = 0
+    let outTokens = 0
+    let finishReason: string | undefined
+    let used = picked.id
+    try {
+      for (const model of candidates) {
+        try {
+          used = model
+          const stream = await ai().models.generateContentStream({
+            model,
+            contents: req.contents,
+            config: {
+              systemInstruction: `${DIAGNOSIS_SYSTEM}\n\n${siteContext(req.site, req.fault, competence)}`,
+              tools: [{ functionDeclarations: TOOL_DECLARATIONS }],
+              thinkingConfig: { includeThoughts: true },
+              maxOutputTokens: LIMITS.maxOutputTokens,
+              temperature: 0.4,
+              abortSignal: abort.signal,
+            },
+          })
+          for await (const chunk of stream) {
+            const incoming = (chunk.candidates?.[0]?.content?.parts ?? []) as Part[]
+            parts = mergeParts(parts, incoming)
+            for (const p of incoming) {
+              if (p.text && !p.functionCall) await response?.sendChunk({ type: p.thought ? 'thinking' : 'text', text: p.text })
+            }
+            finishReason = chunk.candidates?.[0]?.finishReason ?? finishReason
+            const u = chunk.usageMetadata
+            if (u) {
+              inTokens = u.promptTokenCount ?? inTokens
+              outTokens = (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0) || outTokens
+            }
+          }
+          break
+        } catch (e) {
+          if (parts.length || !isUnknownModel(e) || model === candidates.at(-1)) throw e
+          logger.warn(`model ${model} unavailable, trying the next`, { error: String(e) })
+        }
+      }
+    } catch (e) {
+      await recordCost(c.cfg, c.spentEur, costEur(used, inTokens, outTokens, c.cfg)) // tokens used before a failure are billed too
+      if (abort.signal.aborted) throw new HttpsError('deadline-exceeded', 'The model took too long; try again')
+      logger.error('model step failed', { error: String(e) })
+      throw new HttpsError('internal', 'The AI step failed; try again')
+    } finally {
+      clearTimeout(timer)
+    }
 
-    if (msg.stop_reason === 'refusal') logger.warn('diagnoseStep refusal', { site: req.siteId, details: msg.stop_details })
-    const content = msg.content as unknown as DiagnoseStepResult['content']
-    const verdicts = verdictsFor(content as { type: string }[], competence)
+    const eur = costEur(used, inTokens, outTokens, c.cfg)
+    await recordCost(c.cfg, c.spentEur, eur)
+    if (!parts.length) parts = [{ text: 'I lost my train of thought. Could you tell me again what you see?' }]
+    const verdicts = verdictsFor(parts, competence)
 
-    // Audit trail: what the user was told, what the policy allowed. Safety-relevant advice must
-    // be reconstructable (docs/safety.md §5).
+    // Audit trail: what the user was told, what the policy allowed (docs/safety.md §5).
     await diagRef.set(
-      { faultId: req.faultId, uid, steps: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp(), competence },
+      { uid: c.uid, siteId: req.site.id, faultId: req.fault.id, symptom: req.fault.symptom, steps: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp(), competence },
       { merge: true },
     )
     await diagRef.collection('steps').doc(String(steps).padStart(3, '0')).set({
       at: FieldValue.serverTimestamp(),
-      model: msg.model,
-      stopReason: msg.stop_reason,
-      lastUserMessage: JSON.stringify(req.messages.at(-1)).slice(0, 20_000),
-      content: JSON.stringify(content).slice(0, 200_000),
+      model: used,
+      finishReason: finishReason ?? null,
+      lastUserContent: JSON.stringify(req.contents.at(-1)).slice(0, 20_000),
+      parts: JSON.stringify(parts.map(({ thoughtSignature: _s, ...p }) => p)).slice(0, 200_000),
       verdicts,
-      usage: msg.usage,
+      usage: { inTokens, outTokens, costEur: eur },
     })
 
-    return { content, stopReason: msg.stop_reason, verdicts, model: msg.model }
+    return { content: { role: 'model', parts }, verdicts, model: used, ...(finishReason ? { finishReason } : {}), usage: { inTokens, outTokens, costEur: eur } }
   },
 )
 
-const MEDIA_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf'])
+const MEDIA_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf'])
+const EXTRACTION_SCHEMA = z.toJSONSchema(Extraction, { target: 'draft-2020-12' })
 
 export const extractEvidence = onDocumentCreated(
   { document: 'sites/{siteId}/evidence/{evidenceId}', timeoutSeconds: 300, memory: '1GiB' },
@@ -128,22 +197,29 @@ export const extractEvidence = onDocumentCreated(
     try {
       if (!storagePath?.startsWith(`sites/${event.params.siteId}/evidence/`)) throw new Error('bad storage path')
       if (!MEDIA_TYPES.has(contentType)) throw new Error(`unsupported type ${contentType}`)
-      await charge(`extract_${event.params.siteId}`, LIMITS.extractionsPerSitePerDay)
+      const cfg = ((await db.doc('aiConfig/global').get()).data() ?? {}) as GlobalConfig
+      const spentEur = Number((await db.doc(`aiSpend/${month()}`).get()).get('costEur') ?? 0)
+      const deny = denyReason(true, cfg, spentEur)
+      if (deny) throw new Error(deny)
+      await charge('extract', LIMITS.extractionsPerDay)
       const [bytes] = await getStorage().bucket().file(storagePath).download()
-      const data = bytes.toString('base64')
-      const source: Anthropic.MessageParam['content'][number] =
-        contentType === 'application/pdf'
-          ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data } }
-          : { type: 'image', source: { type: 'base64', media_type: contentType as 'image/jpeg', data } }
-      const res = await claude().messages.parse({
-        model: CLAUDE_MODEL.value(),
-        max_tokens: 16000,
-        output_config: { effort: 'high', format: zodOutputFormat(Extraction) },
-        system: EXTRACTION_SYSTEM,
-        messages: [{ role: 'user', content: [source, { type: 'text', text: `The customer labelled this upload as: ${kind}.` }] }],
+      // Reading handwriting and symbols is where the bigger model earns its price.
+      const model = pickModel(MODELS[1]!.id, cfg)
+      const res = await ai().models.generateContent({
+        model: model.id,
+        contents: [
+          {
+            role: 'user',
+            parts: [{ inlineData: { mimeType: contentType, data: bytes.toString('base64') } }, { text: `The customer labelled this upload as: ${kind}.` }],
+          },
+        ],
+        config: { systemInstruction: EXTRACTION_SYSTEM, responseMimeType: 'application/json', responseJsonSchema: EXTRACTION_SCHEMA },
       })
-      if (res.stop_reason === 'refusal' || !res.parsed_output) throw new Error(`no extraction (${res.stop_reason})`)
-      await snap.ref.update({ status: 'extracted', fragment: res.parsed_output, model: res.model, usage: res.usage })
+      const u = res.usageMetadata
+      const eur = costEur(model.id, u?.promptTokenCount ?? 0, (u?.candidatesTokenCount ?? 0) + (u?.thoughtsTokenCount ?? 0), cfg)
+      await recordCost(cfg, spentEur, eur)
+      const fragment = Extraction.parse(JSON.parse(res.text ?? 'null'))
+      await snap.ref.update({ status: 'extracted', fragment, model: model.id, costEur: eur })
     } catch (e) {
       logger.error('extractEvidence failed', e)
       await snap.ref.update({ status: 'failed', error: e instanceof Error ? e.message : String(e) })

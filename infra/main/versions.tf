@@ -19,9 +19,15 @@ terraform {
 provider "google" {
   project = var.project_id
   region  = var.region
+  # Firebase and reCAPTCHA APIs bill quota to this project when run with your own credentials.
+  user_project_override = true
+  billing_project       = var.project_id
 }
 
 provider "google-beta" {
   project = var.project_id
   region  = var.region
+  # Firebase and reCAPTCHA APIs bill quota to this project when run with your own credentials.
+  user_project_override = true
+  billing_project       = var.project_id
 }

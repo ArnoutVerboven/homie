@@ -1,6 +1,6 @@
 # Homie's project as code (docs/setup.md). Greenfield: Terraform creates every resource. App code,
 # rules and functions deploy through .github/workflows/deploy.yml; Terraform owns the project
-# around them. Data stays in the EU (europe-west1; Claude in the Vertex "eu" multi-region).
+# around them. Data stays in the EU (europe-west1). One project (ADR-008).
 
 locals {
   services = [
@@ -51,7 +51,7 @@ resource "google_firebase_project" "this" {
 resource "google_firebase_web_app" "this" {
   provider        = google-beta
   project         = var.project_id
-  display_name    = "Homie (${var.environment})"
+  display_name    = "Homie"
   deletion_policy = "ABANDON"
   depends_on      = [google_firebase_project.this]
 }
@@ -85,7 +85,7 @@ resource "google_firestore_database" "default" {
 
 resource "google_firestore_backup_schedule" "daily" {
   database  = google_firestore_database.default.name
-  retention = var.environment == "prod" ? "2419200s" : "604800s" # 28 days / 7 days
+  retention = "2419200s" # 28 days
   daily_recurrence {}
 }
 
@@ -126,31 +126,14 @@ resource "google_firebase_storage_bucket" "evidence" {
   bucket_id = google_storage_bucket.evidence.name
 }
 
-# --- Authentication: Identity Platform (MFA, blocking functions, SLA, audit logs) ----------------
-
-resource "google_identity_platform_config" "auth" {
-  autodelete_anonymous_users = true
-  authorized_domains         = concat(local.domains, var.environment == "staging" ? ["localhost"] : [])
-  sign_in {
-    allow_duplicate_emails = false
-    email {
-      enabled           = true
-      password_required = false # e-mail link sign-in
-    }
-  }
-  mfa {
-    state             = "ENABLED" # optional per user; required for staff and electricians in the app
-    enabled_providers = ["PHONE_SMS"]
-  }
-  depends_on = [google_project_service.apis]
-}
-# Google and Apple sign-in need OAuth client ids/secrets: add them in the console
-# (Authentication → Sign-in method), see docs/setup.md §5.
+# --- Authentication -------------------------------------------------------------------------
+# Google sign-in is switched on once in the Firebase console (docs/setup.md step 3): the console
+# creates the OAuth client for us, which Terraform cannot do without a client secret.
 
 # --- App Check: only the real app may call Firestore, Storage, Auth and the AI functions ---------
 
 resource "google_recaptcha_enterprise_key" "web" {
-  display_name = "Homie web ${var.environment} (App Check)"
+  display_name = "Homie web (App Check)"
   web_settings {
     integration_type  = "SCORE"
     allow_all_domains = false

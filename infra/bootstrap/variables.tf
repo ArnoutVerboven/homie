@@ -1,5 +1,5 @@
 variable "project_id" {
-  description = "The environment's Firebase / Google Cloud project (homie-staging or homie-prod)."
+  description = "The Firebase / Google Cloud project."
   type        = string
 }
 
@@ -16,7 +16,7 @@ variable "github_repo" {
 }
 
 variable "billing_account" {
-  description = "Billing account id (XXXXXX-XXXXXX-XXXXXX) for the budget alert; empty skips it. bootstrap.sh fills it in."
+  description = "Billing account id (XXXXXX-XXXXXX-XXXXXX) for the budget alert; empty skips it. setup.sh fills it in."
   type        = string
   default     = ""
 }
@@ -24,7 +24,7 @@ variable "billing_account" {
 variable "budget_amount" {
   description = "Monthly budget; e-mails at 50 %, 90 % and 100 %."
   type        = number
-  default     = 200
+  default     = 25
 }
 
 variable "budget_currency" {

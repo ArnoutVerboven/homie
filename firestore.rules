@@ -1,6 +1,6 @@
 rules_version = '2';
 // DATA_MODEL.md. Sites are shared through `members` (uid → role). The functions write with the
-// Admin SDK and bypass these rules: diagnoses, usage, extraction results.
+// Admin SDK and bypass these rules: diagnoses, usage, AI config/spend, extraction results.
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
@@ -17,7 +17,8 @@ service cloud.firestore {
     }
 
     match /sites/{siteId} {
-      allow read: if signedIn() && resource.data.members.get(request.auth.uid, null) != null;
+      // `siteId == uid` lets the app check whether your own site exists yet (ADR-008).
+      allow read: if signedIn() && (siteId == request.auth.uid || resource.data.members.get(request.auth.uid, null) != null);
       allow create: if signedIn() && request.resource.data.members == { (request.auth.uid): 'owner' };
       allow update: if signedIn() && (
         resource.data.members.get(request.auth.uid, null) == 'owner'
@@ -39,8 +40,14 @@ service cloud.firestore {
           && !request.resource.data.keys().hasAny(['fragment', 'model', 'usage']);
         allow delete: if canEdit(siteId);
       }
-      match /diagnoses/{diagnosisId}/{document=**} {
-        allow read: if isMember(siteId);
+    }
+
+    // Audit trail of the AI (functions write it). allowlist, aiConfig, aiSpend and usage have no
+    // rule: only the console and the functions touch them.
+    match /diagnoses/{diagnosisId} {
+      allow read: if signedIn() && resource.data.uid == request.auth.uid;
+      match /steps/{step} {
+        allow read: if signedIn() && diagnosisId.matches(request.auth.uid + '_.*');
       }
     }
   }

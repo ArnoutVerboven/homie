@@ -1,35 +1,60 @@
 /**
- * Browser ↔ functions contract for the diagnosis agent (docs/ai.md §2). Message content is the
- * Claude Messages API shape; the browser stores assistant content exactly as returned (thinking
- * blocks included) and sends it back unchanged, which the API requires.
+ * Browser ↔ functions contract for the diagnosis agent (docs/ai.md §2), in Gemini's content
+ * shape. The browser keeps model content exactly as returned (thought signatures included) and
+ * sends it back unchanged, which Gemini 3 requires for function calls.
  */
 import type { StepVerdict } from '../domain/safety'
+import type { Fault, Site } from '../domain/model'
 
-export type ContentBlock =
-  | { type: 'text'; text: string }
-  | { type: 'tool_use'; id: string; name: string; input: unknown }
-  | { type: 'tool_result'; tool_use_id: string; content: string; is_error?: boolean }
-  | { type: 'image'; source: { type: 'url'; url: string } | { type: 'base64'; media_type: string; data: string } }
-  | { type: string; [k: string]: unknown } // thinking, fallback and other blocks: pass through untouched
+export interface FunctionCall {
+  id?: string
+  name: string
+  args?: Record<string, unknown>
+}
 
-export type ChatMessage = { role: 'user' | 'assistant'; content: ContentBlock[] }
+export interface FunctionResponse {
+  id?: string
+  name: string
+  response: Record<string, unknown>
+}
+
+export interface Part {
+  text?: string
+  thought?: boolean
+  thoughtSignature?: string
+  functionCall?: FunctionCall
+  functionResponse?: FunctionResponse
+  inlineData?: { mimeType: string; data: string }
+}
+
+export interface Content {
+  role: 'user' | 'model'
+  parts: Part[]
+}
 
 export type DiagnoseStepRequest = {
-  siteId: string
-  faultId: string
   diagnosisId: string
-  /** Full conversation so far; the function adds the system prompt, site summary and tools. */
-  messages: ChatMessage[]
+  /**
+   * The twin and the fault travel with every step (ADR-008): the twin lives in the browser, so
+   * the AI works before anything is synced. Both only feed the prompt; the safety policy never
+   * depends on them.
+   */
+  site: Site
+  fault: Fault
+  /** Model id from MODELS; the first step fixes it for the whole diagnosis. */
+  model: string
+  contents: Content[]
 }
 
 export type DiagnoseStepChunk = { type: 'text' | 'thinking'; text: string }
 
 export type DiagnoseStepResult = {
-  content: ContentBlock[]
-  stopReason: string | null
-  /** Server-side safety verdict per propose_step tool_use id: the browser renders these, not its own. */
+  content: Content
+  /** Server-side safety verdict per propose_step call, keyed by the part's index in content.parts. */
   verdicts: Record<string, StepVerdict>
   model: string
+  finishReason?: string
+  usage: { inTokens: number; outTokens: number; costEur: number }
 }
 
 /** Kinds of evidence the onboarding flow uploads to Storage and `extractEvidence` reads. */
@@ -40,5 +65,3 @@ export type EvidenceKind =
   | 'panel_photo'
   | 'point_photo'
   | 'room_scan'
-
-export type ExtractRequest = { siteId: string; evidenceId: string }

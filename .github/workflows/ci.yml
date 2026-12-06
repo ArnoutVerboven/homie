@@ -1,7 +1,7 @@
 name: CI
 
 # Every push and pull request: types, unit tests (domain, safety policy, function policy), web and
-# functions builds. On main, a green run hands over to deploy.yml (staging).
+# functions builds. On main, a green run hands over to deploy.yml.
 on:
   pull_request:
   push:
@@ -32,12 +32,10 @@ jobs:
       - name: Functions typecheck and bundle
         run: npm run typecheck --prefix functions && npm run build --prefix functions
 
-  deploy-staging:
+  deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: check
     uses: ./.github/workflows/deploy.yml
-    with:
-      environment: staging
     permissions:
       contents: read
       id-token: write

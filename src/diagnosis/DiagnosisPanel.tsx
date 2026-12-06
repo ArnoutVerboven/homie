@@ -6,6 +6,22 @@ import type { Transport } from '@/ai/agent'
 import { demoMode } from '@/services/config'
 import { COMPETENCE_LABEL, ISOLATION_PROCEDURE } from '@/domain/safety'
 import type { StepOutcome } from '@/ai/tools'
+import { MODELS } from '@/ai/models'
+
+/** Quick / Thorough, as in Moe's Garden. Applies to the next diagnosis. */
+export function ModelToggle() {
+  const model = useApp((s) => s.model)
+  const setModel = useApp((s) => s.setModel)
+  return (
+    <div className="segmented" role="radiogroup" aria-label="AI model">
+      {MODELS.map((m) => (
+        <button key={m.id} role="radio" aria-checked={model === m.id} className={model === m.id ? 'on' : ''} title={m.hint} onClick={() => setModel(m.id)}>
+          {m.label}
+        </button>
+      ))}
+    </div>
+  )
+}
 
 // Loads the Firebase SDK only when a real (non-demo) diagnosis starts.
 const lazyFirebaseTransport: Transport = async (req, onChunk) => (await import('@/ai/firebaseTransport')).firebaseTransport(req, onChunk)
@@ -94,7 +110,7 @@ function StepCard({ index }: { index: number }) {
 }
 
 export function DiagnosisPanel() {
-  const { log, activeFaultId, faults, competence } = useApp()
+  const { log, activeFaultId, faults, competence, model } = useApp()
   const fault = faults.find((f) => f.id === activeFaultId)
   const started = useRef<string | null>(null)
 
@@ -103,10 +119,12 @@ export function DiagnosisPanel() {
     started.current = fault.id
     const s = useApp.getState()
     const controller = new AbortController()
+    const base = demoMode ? mockTransport(fault.symptom, competence, fault.componentIds) : lazyFirebaseTransport
     runDiagnosis({
-      transport: demoMode ? mockTransport(fault.symptom, competence, fault.componentIds) : lazyFirebaseTransport,
-      request: { siteId: s.site.id, faultId: fault.id, diagnosisId: `${fault.id}-d1` },
-      messages: [openingMessage(fault, s.site)],
+      // The current twin goes with every step: set_health may have changed it.
+      transport: (req, onChunk) => base({ ...req, site: useApp.getState().site }, onChunk),
+      request: { diagnosisId: `${fault.id}-d1`, model: s.model, site: s.site, fault },
+      contents: [openingMessage(fault, s.site)],
       signal: controller.signal,
       host: {
         site: () => useApp.getState().site,
@@ -125,7 +143,8 @@ export function DiagnosisPanel() {
     <div className="panel-body">
       <h2>Diagnosis</h2>
       <p className="hint">
-        {demoMode ? 'Demo mode: standard playbook, no AI. ' : ''}Acting as: <b>{COMPETENCE_LABEL[competence]}</b>
+        {demoMode ? 'Demo mode: standard playbook, no AI. ' : `AI: ${MODELS.find((m) => m.id === model)?.label ?? model}. `}Acting as:{' '}
+        <b>{COMPETENCE_LABEL[competence]}</b>
       </p>
       {log.map((e, i) =>
         e.kind === 'text' ? (

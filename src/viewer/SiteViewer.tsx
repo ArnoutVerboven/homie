@@ -109,7 +109,7 @@ function CameraRig({ controls, target }: { controls: RefObject<OrbitControlsImpl
 }
 
 export function SiteViewer() {
-  const { site, selectedId, focus, hiddenLevels, showCircuits, faults, mode, draftPin, setDraftPin, select } = useApp()
+  const { site, selectedId, focus, hiddenLevels, showCircuits, faults, mode, draftPin, setDraftPin, select, placing, moving, tapPlan } = useApp()
   const idx = useMemo(() => indexSite(site), [site])
   const controls = useRef<OrbitControlsImpl>(null)
   const visible = (levelId: string) => !hiddenLevels.includes(levelId)
@@ -126,6 +126,12 @@ export function SiteViewer() {
   }, [focus, selectedId, idx])
 
   const pick = (levelId: string, elevation: number) => (e: ThreeEvent<MouseEvent>) => {
+    if (e.delta > 8) return // that was an orbit drag, not a tap
+    if (mode === 'edit' && (placing || moving)) {
+      e.stopPropagation()
+      tapPlan(levelId, { x: e.point.x, y: e.point.z })
+      return
+    }
     if (mode !== 'report') return
     e.stopPropagation()
     setDraftPin({ x: e.point.x, y: e.point.z, z: Math.max(0, e.point.y - elevation), levelId })
@@ -134,7 +140,11 @@ export function SiteViewer() {
   const levelElevation = (id: string) => idx.levelElevation.get(id) ?? 0
 
   return (
-    <Canvas camera={{ position: [12, 11, 16], fov: 45 }} onPointerMissed={() => select(null)}>
+    <Canvas
+      camera={{ position: [12, 11, 16], fov: 45 }}
+      onPointerMissed={() => !placing && !moving && select(null)}
+      style={{ cursor: placing || moving ? 'crosshair' : undefined }}
+    >
       <color attach="background" args={['#0b1220']} />
       <ambientLight intensity={0.6} />
       <directionalLight position={[10, 20, 10]} intensity={0.8} />

@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { useApp } from '@/app/store'
 import { Symptom } from '@/domain/model'
 import { EMERGENCY_GUIDANCE, isEmergency } from '@/domain/safety'
+import { ModelToggle } from '@/diagnosis/DiagnosisPanel'
+import { demoMode } from '@/services/config'
 
 const LABEL: Record<Symptom, string> = {
   rcd_trips: 'An RCD (differential) keeps tripping',
@@ -35,7 +37,7 @@ export function EmergencyCard() {
 }
 
 export function ReportFault() {
-  const { draftPin, selectedId, site, reportFault, startDiagnosis, faults } = useApp()
+  const { draftPin, selectedId, site, reportFault, startDiagnosis, faults, user } = useApp()
   const [symptom, setSymptom] = useState<Symptom>('rcd_trips')
   const [description, setDescription] = useState('')
   const selected = site.components.find((c) => c.id === selectedId)
@@ -65,6 +67,16 @@ export function ReportFault() {
         {draftPin && <span className="chip">📌 pin on {site.levels.find((l) => l.id === draftPin.levelId)?.name}</span>}
         {!selected && !draftPin && <span className="chip muted">Nothing pinned yet (optional)</span>}
       </p>
+      {!emergency && !demoMode && (
+        <label className="inline">
+          AI <ModelToggle />
+        </label>
+      )}
+      {!demoMode && !user && !emergency ? (
+        <button className="primary" onClick={() => void import('@/services/sync').then((m) => m.signIn())}>
+          Sign in with Google to start
+        </button>
+      ) : (
       <button
         className="primary"
         onClick={() => {
@@ -74,6 +86,7 @@ export function ReportFault() {
       >
         {emergency ? 'Log it (no self-diagnosis)' : 'Report and start diagnosis'}
       </button>
+      )}
       {faults.length > 0 && (
         <>
           <h3>Faults on this site</h3>

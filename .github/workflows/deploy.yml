@@ -1,27 +1,14 @@
 name: Deploy
 
-# Hosting, Firestore/Storage rules and indexes, Cloud Functions to one environment.
-# - staging: called by ci.yml after a green run on main.
-# - production: Actions → Deploy → Run workflow (environment "production" has required reviewers),
-#   or publishing a GitHub release.
-# Keyless: GitHub OIDC → Workload Identity Federation → firebase-deploy (infra/main/iam.tf). The
-# variables below are GitHub *environment* variables, one set per environment (docs/setup.md §4).
+# Hosting, Firestore/Storage rules and indexes, Cloud Functions. Called by ci.yml after a green
+# run on main, or by hand (Actions → Deploy → Run workflow; infra/setup.sh does this once).
+# Keyless: GitHub OIDC → Workload Identity Federation → firebase-deploy (infra/main/iam.tf).
+# Repository variables are set by infra/setup.sh; without them the job skips.
 # Actions are pinned to commit SHAs and firebase-tools to an exact version: bump on purpose.
 
 on:
   workflow_call:
-    inputs:
-      environment:
-        type: string
-        required: true
   workflow_dispatch:
-    inputs:
-      environment:
-        type: choice
-        options: [staging, production]
-        default: production
-  release:
-    types: [published]
 
 permissions:
   contents: read
@@ -31,13 +18,17 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    environment: ${{ inputs.environment || 'production' }}
     concurrency:
-      group: deploy-${{ inputs.environment || 'production' }}
+      group: deploy
       cancel-in-progress: false
     env:
       PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
-      MODE: ${{ (inputs.environment || 'production') == 'production' && 'production' || 'staging' }}
+      VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
+      VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN }}
+      VITE_FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+      VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID }}
+      VITE_FIREBASE_STORAGE_BUCKET: ${{ vars.VITE_FIREBASE_STORAGE_BUCKET }}
+      VITE_FIREBASE_APPCHECK_SITE_KEY: ${{ vars.VITE_FIREBASE_APPCHECK_SITE_KEY }}
     steps:
       - id: cfg
         name: Check configuration
@@ -45,8 +36,8 @@ jobs:
           WIF: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           SA: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
         run: |
-          if [ -n "$PROJECT_ID" ] && [ -n "$WIF" ] && [ -n "$SA" ]; then echo "on=true" >> "$GITHUB_OUTPUT"
-          else echo "on=false" >> "$GITHUB_OUTPUT"; echo "::notice::Environment not configured (docs/setup.md §4). Skipping deploy."; fi
+          if [ -n "$PROJECT_ID" ] && [ -n "$WIF" ] && [ -n "$SA" ] && [ -n "$VITE_FIREBASE_API_KEY" ]; then echo "on=true" >> "$GITHUB_OUTPUT"
+          else echo "on=false" >> "$GITHUB_OUTPUT"; echo "::notice::Not set up yet (docs/setup.md). Skipping deploy."; fi
       - if: steps.cfg.outputs.on == 'true'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - if: steps.cfg.outputs.on == 'true'
@@ -57,7 +48,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - if: steps.cfg.outputs.on == 'true'
-        run: pnpm install --frozen-lockfile && pnpm build --mode "$MODE"
+        run: pnpm install --frozen-lockfile && pnpm build
       - if: steps.cfg.outputs.on == 'true'
         uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
         with:

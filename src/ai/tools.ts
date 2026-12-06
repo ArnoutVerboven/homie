@@ -2,7 +2,7 @@
  * The diagnosis agent's tools (docs/ai.md §3). Declared here once: the `diagnoseStep` function
  * sends these declarations to the model (a client cannot add tools), and the browser runs them
  * against the twin and the UI. Inputs are validated with zod before anything runs; a bad input
- * goes back to the model as an error tool_result it can recover from.
+ * goes back to the model as an error response it can recover from.
  */
 import { z } from 'zod'
 import { DiagnosisStep, Health } from '../domain/model'
@@ -48,7 +48,7 @@ export const StepOutcome = z.object({
 })
 export type StepOutcome = z.infer<typeof StepOutcome>
 
-type ToolDecl = { name: ToolName; description: string; input_schema: Record<string, unknown> }
+type ToolDecl = { name: ToolName; description: string; parametersJsonSchema: Record<string, unknown> }
 
 const str = { type: 'string' } as const
 const strArr = { type: 'array', items: str } as const
@@ -58,18 +58,18 @@ export const TOOL_DECLARATIONS: ToolDecl[] = [
     name: 'get_items',
     description:
       'Read components or circuits of the twin by id: kind, label, room, protection spec, health, attributes, upstream chain (point → breaker → RCD → main) and, for circuits, their points in chain order and recent measurements. Use before reasoning about a specific item.',
-    input_schema: { type: 'object', properties: { ids: strArr }, required: ['ids'], additionalProperties: false },
+    parametersJsonSchema: { type: 'object', properties: { ids: strArr }, required: ['ids'], additionalProperties: false },
   },
   {
     name: 'what_goes_dead',
     description:
       'List everything downstream of a protective device (breaker, RCD, main switch): what loses power when it trips. Use it to interpret "what stopped working" answers.',
-    input_schema: { type: 'object', properties: { deviceId: str }, required: ['deviceId'], additionalProperties: false },
+    parametersJsonSchema: { type: 'object', properties: { deviceId: str }, required: ['deviceId'], additionalProperties: false },
   },
   {
     name: 'focus_view',
     description: 'Highlight items in the 3D model and move the camera to them, with a one-line caption. Call it whenever you refer the user to a physical place.',
-    input_schema: {
+    parametersJsonSchema: {
       type: 'object',
       properties: { ids: strArr, caption: str },
       required: ['ids', 'caption'],
@@ -80,7 +80,7 @@ export const TOOL_DECLARATIONS: ToolDecl[] = [
     name: 'propose_step',
     description:
       'Show the user ONE next step and wait for the result. Declare every hazard honestly; the app raises the competence level and adds the isolation procedure where needed, and blocks steps beyond the user’s competence (you then get outcome "blocked_by_policy" and should continue with what they can do, or conclude with a hand-over). For kind "question" give 2-6 short options when the answers are predictable.',
-    input_schema: {
+    parametersJsonSchema: {
       type: 'object',
       properties: {
         kind: { type: 'string', enum: ['observe', 'question', 'operate', 'measure', 'repair', 'escalate'] },
@@ -118,7 +118,7 @@ export const TOOL_DECLARATIONS: ToolDecl[] = [
   {
     name: 'set_health',
     description: 'Record what you learned about an item: ok, warning, fault or unknown, with a short note. Shown on the 3D model and kept in the twin.',
-    input_schema: {
+    parametersJsonSchema: {
       type: 'object',
       properties: { id: str, health: { type: 'string', enum: ['ok', 'warning', 'fault', 'unknown'] }, note: str },
       required: ['id', 'health', 'note'],
@@ -129,7 +129,7 @@ export const TOOL_DECLARATIONS: ToolDecl[] = [
     name: 'conclude',
     description:
       'End the diagnosis: most likely cause, confidence 0-1, how it is resolved, parts needed, and a hand-over note an electrician can act on without asking again (symptom, what was tested with results, suspected location).',
-    input_schema: {
+    parametersJsonSchema: {
       type: 'object',
       properties: {
         cause: str,

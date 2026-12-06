@@ -2,7 +2,7 @@
 
 resource "google_monitoring_notification_channel" "email" {
   count        = var.alert_email == "" ? 0 : 1
-  display_name = "Homie ${var.environment} alerts"
+  display_name = "Homie alerts"
   type         = "email"
   labels = {
     email_address = var.alert_email
@@ -11,7 +11,7 @@ resource "google_monitoring_notification_channel" "email" {
 }
 
 resource "google_monitoring_alert_policy" "function_errors" {
-  display_name = "Homie ${var.environment}: function errors"
+  display_name = "Homie: function errors"
   combiner     = "OR"
   conditions {
     display_name = "Cloud Run 5xx > 5 in 10 min"

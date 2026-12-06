@@ -1,15 +1,6 @@
 variable "project_id" {
-  description = "The environment's Firebase / Google Cloud project."
+  description = "The Firebase / Google Cloud project (infra/setup.sh creates it)."
   type        = string
-}
-
-variable "environment" {
-  description = "staging or prod."
-  type        = string
-  validation {
-    condition     = contains(["staging", "prod"], var.environment)
-    error_message = "staging or prod"
-  }
 }
 
 variable "region" {
@@ -31,8 +22,9 @@ variable "github_pool" {
 }
 
 variable "deploy_principal" {
-  description = "Who may act as firebase-deploy, relative to the pool: staging deploys from main, prod from the GitHub 'production' environment (with required reviewers)."
+  description = "Who may act as firebase-deploy, relative to the pool: workflow runs on main."
   type        = string
+  default     = "attribute.ref/refs/heads/main"
 }
 
 variable "app_domains" {

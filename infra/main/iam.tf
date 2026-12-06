@@ -1,7 +1,7 @@
 # Service accounts and who may use them (docs/setup.md §3, "Who may do what").
 
 locals {
-  # Runtime identity of the Cloud Functions: call Claude on Vertex AI, read/write Firestore,
+  # Runtime identity of the Cloud Functions: call Gemini on Vertex AI, read/write Firestore,
   # read evidence uploads, write logs. No access to Hosting, IAM or rules.
   functions_roles = [
     "roles/aiplatform.user",

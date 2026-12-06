@@ -16,9 +16,9 @@
 │ Storage:   <project>-evidence  (photos, PDFs, scans)                                 │
 │ Functions: diagnoseStep (agent step) · extractEvidence (upload → fragment)           │
 │ Identity Platform (e-mail link, Google, MFA) · App Check (reCAPTCHA Enterprise)      │
-│ Vertex AI: Claude (eu)                                                               │
+│ Vertex AI: Gemini (Quick / Thorough)                                                 │
 └──────────────────────────────────────────────────────────────────────────────────────┘
-Terraform (infra/) per project: homie-staging, homie-prod. GitHub Actions deploy keylessly.
+Terraform (infra/) for one project, first applied by infra/setup.sh. GitHub Actions deploy keylessly.
 ```
 
 Key choices (details in DECISIONS.md):

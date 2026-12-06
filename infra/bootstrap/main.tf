@@ -1,6 +1,6 @@
-# One-time foundation per environment project (docs/setup.md §3): the state bucket, a service
+# One-time foundation of the project (docs/setup.md): the state bucket, a service
 # account for Terraform, keyless GitHub login (Workload Identity Federation) and a budget alert.
-# Run once per project from Cloud Shell with PROJECT=<id> infra/bootstrap.sh.
+# Applied by infra/setup.sh from Cloud Shell.
 # Adapted from Moe's Garden's infra/bootstrap.
 
 locals {

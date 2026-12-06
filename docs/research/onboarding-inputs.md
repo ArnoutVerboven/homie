@@ -65,7 +65,7 @@ Ordered by information per minute of the customer's time. Implemented as data in
 ### How the twin gets built
 
 ```
-uploads ──► extractEvidence (Claude, structured output per document) ──► fragments
+uploads ──► extractEvidence (Gemini, JSON schema per document) ──► fragments
                                                                           │
            circuit-mapping answers ─────────────────────────────────────►│
                                                                           ▼

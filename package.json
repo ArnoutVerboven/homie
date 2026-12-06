@@ -14,7 +14,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "check": "pnpm typecheck && pnpm test",
-    "emulators": "firebase emulators:start --only auth,firestore,storage,functions"
+    "emulators": "firebase emulators:start --only auth,firestore,storage,functions --project demo-homie"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.0",
